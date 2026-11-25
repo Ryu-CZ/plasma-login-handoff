@@ -66,6 +66,21 @@ unavailable before KWin took over. A shorter gap could go unsampled.
 Apply `patches/kwin-6.8.3-startup-wallpaper.patch` in addition to the marker
 patch, rebuild, and rerun with `KWIN_MARKER=0 KWIN_BOOTSTRAP_WALLPAPER=1`.
 The incoming compositor paints a centered aspect crop behind startup
-windows. PLM and its VT switch are unchanged. This diagnostic build has a
-ten-second watchdog and does not draw this image when the screen is locked.
-Do not install this VM build on the host; physical validation is separate.
+windows. PLM and its VT switch are unchanged. Astra's review found no
+blocker for a reversible startup test, but found that the initial lock guard
+did not retire the image when lock acquisition began. The prototype now
+retires the wallpaper and requests a full repaint on `aboutToLock`, or after
+ten seconds if no lock starts. The rebuilt prototype had zero fully black
+samples out of 250 on a fresh sign-in (`bootstrap-final-1795613790`).
+This run did not actively test locking.
+
+The timeout is a prototype fallback, not a desktop-readiness signal. A
+daily-use build should retire on a covering, wallpaper-ready desktop frame
+presented on each output. The prototype also fits to the render viewport,
+so area screenshots during startup can show a different crop.
+
+Do not install this VM build on the host. The PC already uses a patched
+KWin for the separate lock handoff. A reversible physical test must retain
+that build's lock changes and use a separate prefix, with a rollback that
+restores the existing per-user service override without touching PLM.
+Only a fresh physical sign-in can confirm whether this PC's display blanks.

@@ -1,5 +1,5 @@
 diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
-index 868edeb..8ee2aaf 100644
+index 868edeb..1fdc1f0 100644
 --- a/src/scene/workspacescene.cpp
 +++ b/src/scene/workspacescene.cpp
 @@ -69,6 +69,7 @@
@@ -10,21 +10,23 @@ index 868edeb..8ee2aaf 100644
  #include "scene/itemrenderer.h"
  #include "scene/rootitem.h"
  #include "scene/surfaceitem.h"
-@@ -82,6 +83,8 @@
+@@ -81,7 +82,10 @@
+
  #include <KGlobalAccel>
  #include <KLocalizedString>
++#include <KScreenLocker/KsldApp>
  #include <QAction>
 +#include <QImageReader>
 +#include <QTimer>
  #include <QtMath>
 
  namespace KWin
-@@ -96,6 +99,22 @@ WorkspaceScene::WorkspaceScene()
+@@ -96,6 +100,26 @@ WorkspaceScene::WorkspaceScene()
      , m_overlayItem(std::make_unique<RootItem>(this))
      , m_cursorItem(std::make_unique<CursorItem>(m_overlayItem.get()))
  {
 +    const auto startupPath = qEnvironmentVariable("KWIN_LOGIN_VM_WALLPAPER");
-+    if (!startupPath.isEmpty()) {
++    if (!startupPath.isEmpty() && ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::Unlocked) {
 +        QImageReader reader(startupPath);
 +        const QSize size = reader.size();
 +        if (size.isValid() && size.width() <= 4096 && size.height() <= 4096) {
@@ -32,17 +34,21 @@ index 868edeb..8ee2aaf 100644
 +            if (!image.isNull()) {
 +                m_startupWallpaper = std::make_unique<ImageItem>();
 +                m_startupWallpaper->setImage(image);
-+                QTimer::singleShot(10000, this, [this] {
-+                    m_startupWallpaper.reset();
-+                    addRepaintFull();
-+                });
++                const auto retire = [this] {
++                    if (m_startupWallpaper) {
++                        m_startupWallpaper.reset();
++                        addRepaintFull();
++                    }
++                };
++                connect(ScreenLocker::KSldApp::self(), &ScreenLocker::KSldApp::aboutToLock, this, retire);
++                QTimer::singleShot(10000, this, retire);
 +            }
 +        }
 +    }
      setGeometry(workspace()->geometry());
      connect(workspace(), &Workspace::geometryChanged, this, [this]() {
          setGeometry(workspace()->geometry());
-@@ -137,6 +156,9 @@ void WorkspaceScene::detachRenderer(RenderDevice *device)
+@@ -137,6 +161,9 @@ void WorkspaceScene::detachRenderer(RenderDevice *device)
      releaseResources(device, m_containerItem.get());
      releaseResources(device, m_overlayItem.get());
      releaseResources(device, m_cursorItem.get());
@@ -52,7 +58,7 @@ index 868edeb..8ee2aaf 100644
 
      m_renderers.erase(device);
  }
-@@ -412,7 +434,7 @@ QList<Item *> WorkspaceScene::layerCandidates(ssize_t maxTotalCount) const
+@@ -412,7 +439,7 @@ QList<Item *> WorkspaceScene::layerCandidates(ssize_t maxTotalCount) const
      // as the highest priority item for an overlay, since its responsiveness
      // is especially noticeable to users.
 
@@ -61,7 +67,7 @@ index 868edeb..8ee2aaf 100644
          return {containerItem()};
      }
 
-@@ -732,12 +754,30 @@ bool WorkspaceScene::finalPaintScreen(const RenderTarget &renderTarget, const Re
+@@ -732,12 +759,30 @@ bool WorkspaceScene::finalPaintScreen(const RenderTarget &renderTarget, const Re
      }
  }
 
@@ -92,7 +98,7 @@ index 868edeb..8ee2aaf 100644
 
      for (const Phase2Data &paintData : std::as_const(m_paintContext.phase2Data)) {
          if (!paintWindow(renderTarget, viewport, paintData.item, paintData.mask, paintData.deviceRegion)) {
-@@ -779,6 +819,9 @@ bool WorkspaceScene::paintSimpleScreen(const RenderTarget &renderTarget, const R
+@@ -779,6 +824,9 @@ bool WorkspaceScene::paintSimpleScreen(const RenderTarget &renderTarget, const R
      }
 
      renderer->renderBackground(renderTarget, viewport, visible);
