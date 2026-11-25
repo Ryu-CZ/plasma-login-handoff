@@ -22,7 +22,14 @@ cp "$packages"/{layer-shell-qt-6.8.3-1.1-x86_64_v3,plasma-login-manager-6.8.3-1-
 magick -size 1280x960 gradient:'#4895d0-#d28b48' -fill '#388b76' \
     -draw 'rectangle 0,0 150,960 rectangle 1130,0 1279,960' \
     "$tmp/payload/$theme/contents/splash/wallpaper.jpg"
-truncate -s 64M "$tmp/payload.img"
+if [[ -n ${KWIN_MARKER_BUILD:-} ]]; then
+    marker=${KWIN_MARKER:-1}
+    [[ $marker == 0 || $marker == 1 ]]
+    mkdir "$tmp/payload/kwin"
+    printf '%s\n' "$marker" >"$tmp/payload/kwin/marker"
+    cp -L "$KWIN_MARKER_BUILD"/bin/{kwin_wayland,kwin_wayland_wrapper,libkwin.so.6} "$tmp/payload/kwin/"
+fi
+truncate -s 128M "$tmp/payload.img"
 mke2fs -q -F -t ext4 -d "$tmp/payload" "$tmp/payload.img"
 qemu="$base/qemu/usr"
 env LD_LIBRARY_PATH="$qemu/lib" QEMU_MODULE_DIR="$qemu/lib/qemu" \

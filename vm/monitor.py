@@ -69,6 +69,7 @@ def serial():
                     b'journalctl --no-pager -o short-monotonic --grep="wallpaper|Wallpaper"; '
                     b'journalctl --no-pager -o short-monotonic '
                     b'_SYSTEMD_USER_UNIT=plasma-ksplash.service; '
+                    b'journalctl --no-pager -o short-monotonic --grep="LOGIN_VM_FIRST_ATOMIC_COMMIT|LOGIN_VM_LEGACY_MODESET"; '
                     b'grep -F "Image=file:///usr/share/plasma-login-handoff-test/wallpaper.jpg" '
                     b'/home/probe/.config/plasma-org.kde.plasma.desktop-appletsrc; '
                     b'echo LOGIN_VM_REPORT_DONE\n'
@@ -112,8 +113,9 @@ try:
                 stamp = time.monotonic() - start
                 name = f"frame-{index:03}.png"
                 execute("screendump", filename=str(results / name), format="png")
-                print(f"{name}\t{stamp:.6f}", file=log)
-                time.sleep(max(0, .04 - (time.monotonic() - start - stamp)))
+                received = time.monotonic() - start
+                print(f"{name}\t{stamp:.6f}\t{received:.6f}", file=log)
+                time.sleep(max(0, .04 - (received - stamp)))
         report.set()
         deadline = time.monotonic() + 5
         while b"\nLOGIN_VM_REPORT_DONE\r\n" not in (results / "serial.log").read_bytes():

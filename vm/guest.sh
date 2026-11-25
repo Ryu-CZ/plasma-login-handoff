@@ -38,5 +38,14 @@ src=/usr/share/plasma/look-and-feel/org.kde.breeze.desktop/contents/layouts/org.
 test -f "$src"
 printf '\nfor (const desktop of desktops()) {\n    desktop.wallpaperPlugin = "org.kde.image";\n    desktop.currentConfigGroup = ["Wallpaper", "org.kde.image", "General"];\n    desktop.writeConfig("Image", "file://%s");\n}\n' "$image" >>"$src"
 
+if [[ -d $payload/kwin ]]; then
+    dropin=/home/probe/.config/systemd/user/plasma-kwin_wayland.service.d
+    install -d -o probe -g probe "$dropin"
+    printf '%s\n' '[Service]' 'ExecStart=' \
+        "ExecStart=$payload/kwin/kwin_wayland_wrapper --xwayland" \
+        "Environment=PATH=$payload/kwin:/usr/bin LD_LIBRARY_PATH=$payload/kwin KWIN_LOGIN_VM_MARKER=$(<"$payload/kwin/marker") QT_FORCE_STDERR_LOGGING=1" \
+        >"$dropin/marker.conf"
+fi
+
 systemctl start plasmalogin.service
 echo LOGIN_VM_GREETER_STARTED

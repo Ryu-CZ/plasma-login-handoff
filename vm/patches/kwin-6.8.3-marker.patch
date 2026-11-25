@@ -1,0 +1,56 @@
+diff --git a/src/backends/drm/drm_commit.cpp b/src/backends/drm/drm_commit.cpp
+index f3df10a..c30252b 100644
+--- a/src/backends/drm/drm_commit.cpp
++++ b/src/backends/drm/drm_commit.cpp
+@@ -18,6 +18,7 @@
+
+ #include <QCoreApplication>
+ #include <QThread>
++#include <atomic>
+ #include <mutex>
+ #include <set>
+
+@@ -218,6 +219,12 @@ std::expected<void, OutputError> DrmAtomicCommit::doCommit(uint32_t flags)
+     if (!success) {
+         return errnoToError();
+     }
++    if (!(flags & DRM_MODE_ATOMIC_TEST_ONLY) && qEnvironmentVariableIsSet("KWIN_LOGIN_VM_MARKER")) {
++        static std::atomic_bool first = true;
++        if (first.exchange(false)) {
++            qWarning("LOGIN_VM_FIRST_ATOMIC_COMMIT flags=%u", flags);
++        }
++    }
+     return {};
+ }
+
+@@ -355,6 +362,9 @@ bool DrmLegacyCommit::doModeset(DrmConnector *connector, DrmConnectorMode *mode)
+ {
+     uint32_t connectorId = connector->id();
+     if (drmModeSetCrtc(gpu()->fd(), m_crtc->id(), m_buffer->framebufferId(), 0, 0, &connectorId, 1, mode->nativeMode()) == 0) {
++        if (qEnvironmentVariableIsSet("KWIN_LOGIN_VM_MARKER")) {
++            qWarning("LOGIN_VM_LEGACY_MODESET crtc=%u fb=%u", m_crtc->id(), m_buffer->framebufferId());
++        }
+         m_crtc->setCurrent(m_buffer);
+         return true;
+     } else {
+diff --git a/src/scene/itemrenderer_opengl.cpp b/src/scene/itemrenderer_opengl.cpp
+index a2fc64f..7f648a8 100644
+--- a/src/scene/itemrenderer_opengl.cpp
++++ b/src/scene/itemrenderer_opengl.cpp
+@@ -358,11 +358,14 @@ bool ItemRendererOpenGL::createRenderNode(Item *item, RenderContext *context, co
+ void ItemRendererOpenGL::renderBackground(const RenderTarget &renderTarget, const RenderViewport &viewport, const Region &deviceRegion)
+ {
+     const auto clipped = deviceRegion & renderTarget.transformedRect();
++    // Disposable VM marker, set only for the incoming user compositor.
++    static const bool marker = qEnvironmentVariableIntValue("KWIN_LOGIN_VM_MARKER") == 1;
++    const float color = marker ? 1.0f : 0.0f;
+     if (clipped == renderTarget.transformedRect()) {
+-        glClearColor(0, 0, 0, 0);
++        glClearColor(color, 0, color, color);
+         glClear(GL_COLOR_BUFFER_BIT);
+     } else if (!clipped.isEmpty()) {
+-        glClearColor(0, 0, 0, 0);
++        glClearColor(color, 0, color, color);
+         glEnable(GL_SCISSOR_TEST);
+
+         const auto targetSize = renderTarget.size();

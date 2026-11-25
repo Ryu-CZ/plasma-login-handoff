@@ -33,3 +33,19 @@ The splash alone is **not seamless**. QMP establishes what the emulated
 display showed, not whether the VT transition cleared it or the incoming
 compositor submitted black. It also cannot measure a physical display's
 signal blanking or rule out flashes between samples.
+
+## Diagnostic A/B
+
+Astra reviewed the 6.8.3 startup and recommended changing only the
+incoming compositor's empty background to an obvious color for the first
+probe. The greeter compositor, VT switch, and normal shell startup stay
+unchanged. The marker is a guest diagnostic, not a login feature.
+
+Apply `patches/kwin-6.8.3-marker.patch` to clean KWin v6.8.3 and build
+`kwin_wayland` and `kwin_wayland_wrapper`. Point `KWIN_MARKER_BUILD` at the
+build directory and run the command above twice with fresh result directories:
+`KWIN_MARKER=0` (trace-only) and `KWIN_MARKER=1` (magenta background).
+A black interval replaced by magenta implicates incoming KWin painting.
+A remaining black interval cannot be attributed to the VT without more
+evidence. The first successful KMS ioctl trace is not a presentation timestamp;
+do not directly subtract guest journal timestamps from host screenshot times.
