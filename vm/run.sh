@@ -27,6 +27,9 @@ if [[ -n ${KWIN_MARKER_BUILD:-} ]]; then
     [[ $marker == 0 || $marker == 1 ]]
     mkdir "$tmp/payload/kwin"
     printf '%s\n' "$marker" >"$tmp/payload/kwin/marker"
+    if [[ ${KWIN_BOOTSTRAP_WALLPAPER:-0} == 1 ]]; then
+        touch "$tmp/payload/kwin/startup-wallpaper"
+    fi
     cp -L "$KWIN_MARKER_BUILD"/bin/{kwin_wayland,kwin_wayland_wrapper,libkwin.so.6} "$tmp/payload/kwin/"
 fi
 truncate -s 128M "$tmp/payload.img"

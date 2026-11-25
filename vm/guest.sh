@@ -45,6 +45,9 @@ if [[ -d $payload/kwin ]]; then
         "ExecStart=$payload/kwin/kwin_wayland_wrapper --xwayland" \
         "Environment=PATH=$payload/kwin:/usr/bin LD_LIBRARY_PATH=$payload/kwin KWIN_LOGIN_VM_MARKER=$(<"$payload/kwin/marker") QT_FORCE_STDERR_LOGGING=1" \
         >"$dropin/marker.conf"
+    if [[ -f $payload/kwin/startup-wallpaper ]]; then
+        printf 'Environment=KWIN_LOGIN_VM_WALLPAPER=%s\n' "$image" >>"$dropin/marker.conf"
+    fi
 fi
 
 systemctl start plasmalogin.service

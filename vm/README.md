@@ -49,3 +49,23 @@ A black interval replaced by magenta implicates incoming KWin painting.
 A remaining black interval cannot be attributed to the VT without more
 evidence. The first successful KMS ioctl trace is not a presentation timestamp;
 do not directly subtract guest journal timestamps from host screenshot times.
+
+| Run | Transition samples |
+| --- | --- |
+| `ab-0-1795613438` (trace only) | 015–020 fully black |
+| `ab-1-1795613459` (magenta) | 015–021 magenta at center; no fully black samples |
+| `bootstrap-1795613589` (startup wallpaper) | No fully black samples in the 250-sample window; matching wallpaper before splash and desktop |
+
+Both A/B runs logged a successful incoming atomic KMS ioctl and a real
+`plasmalogin` Wayland session. The color change attributes the sampled
+black gap to incoming KWin painting in this VM, not to those frames being
+unavailable before KWin took over. A shorter gap could go unsampled.
+
+## Startup wallpaper prototype
+
+Apply `patches/kwin-6.8.3-startup-wallpaper.patch` in addition to the marker
+patch, rebuild, and rerun with `KWIN_MARKER=0 KWIN_BOOTSTRAP_WALLPAPER=1`.
+The incoming compositor paints a centered aspect crop behind startup
+windows. PLM and its VT switch are unchanged. This diagnostic build has a
+ten-second watchdog and does not draw this image when the screen is locked.
+Do not install this VM build on the host; physical validation is separate.

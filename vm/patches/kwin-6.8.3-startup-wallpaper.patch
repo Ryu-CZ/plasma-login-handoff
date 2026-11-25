@@ -1,0 +1,126 @@
+diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
+index 868edeb..8ee2aaf 100644
+--- a/src/scene/workspacescene.cpp
++++ b/src/scene/workspacescene.cpp
+@@ -69,6 +69,7 @@
+ #include "scene/backgroundeffectitem.h"
+ #include "scene/decorationitem.h"
+ #include "scene/dndiconitem.h"
++#include "scene/imageitem.h"
+ #include "scene/itemrenderer.h"
+ #include "scene/rootitem.h"
+ #include "scene/surfaceitem.h"
+@@ -82,6 +83,8 @@
+ #include <KGlobalAccel>
+ #include <KLocalizedString>
+ #include <QAction>
++#include <QImageReader>
++#include <QTimer>
+ #include <QtMath>
+
+ namespace KWin
+@@ -96,6 +99,22 @@ WorkspaceScene::WorkspaceScene()
+     , m_overlayItem(std::make_unique<RootItem>(this))
+     , m_cursorItem(std::make_unique<CursorItem>(m_overlayItem.get()))
+ {
++    const auto startupPath = qEnvironmentVariable("KWIN_LOGIN_VM_WALLPAPER");
++    if (!startupPath.isEmpty()) {
++        QImageReader reader(startupPath);
++        const QSize size = reader.size();
++        if (size.isValid() && size.width() <= 4096 && size.height() <= 4096) {
++            const auto image = reader.read();
++            if (!image.isNull()) {
++                m_startupWallpaper = std::make_unique<ImageItem>();
++                m_startupWallpaper->setImage(image);
++                QTimer::singleShot(10000, this, [this] {
++                    m_startupWallpaper.reset();
++                    addRepaintFull();
++                });
++            }
++        }
++    }
+     setGeometry(workspace()->geometry());
+     connect(workspace(), &Workspace::geometryChanged, this, [this]() {
+         setGeometry(workspace()->geometry());
+@@ -137,6 +156,9 @@ void WorkspaceScene::detachRenderer(RenderDevice *device)
+     releaseResources(device, m_containerItem.get());
+     releaseResources(device, m_overlayItem.get());
+     releaseResources(device, m_cursorItem.get());
++    if (m_startupWallpaper) {
++        releaseResources(device, m_startupWallpaper.get());
++    }
+
+     m_renderers.erase(device);
+ }
+@@ -412,7 +434,7 @@ QList<Item *> WorkspaceScene::layerCandidates(ssize_t maxTotalCount) const
+     // as the highest priority item for an overlay, since its responsiveness
+     // is especially noticeable to users.
+
+-    if (effects->blocksDirectScanout()) {
++    if (m_startupWallpaper || effects->blocksDirectScanout()) {
+         return {containerItem()};
+     }
+
+@@ -732,12 +754,30 @@ bool WorkspaceScene::finalPaintScreen(const RenderTarget &renderTarget, const Re
+     }
+ }
+
++bool WorkspaceScene::paintStartupWallpaper(const RenderTarget &target, const RenderViewport &viewport, const Region &region)
++{
++    if (!m_startupWallpaper || region.isEmpty() || waylandServer()->isScreenLocked()) {
++        return true;
++    }
++    const auto rect = viewport.renderRect();
++    const auto source = m_startupWallpaper->image().size();
++    const double scale = std::max(rect.width() / source.width(), rect.height() / source.height());
++    const QSizeF size = QSizeF(source) * scale;
++    m_startupWallpaper->setSize(size);
++    m_startupWallpaper->setPosition(rect.center() - QPointF(size.width(), size.height()) / 2);
++    return m_renderers[painted_delegate->renderDevice()]->renderItem(target, viewport, m_startupWallpaper.get(),
++                                                                     0, region & viewport.deviceRect(), WindowPaintData{}, {}, {});
++}
++
+ // The generic painting code that can handle even transformations.
+ // It simply paints bottom-to-top.
+ bool WorkspaceScene::paintGenericScreen(const RenderTarget &renderTarget, const RenderViewport &viewport, int, LogicalOutput *screen)
+ {
+     auto &renderer = m_renderers[painted_delegate->renderDevice()];
+     renderer->renderBackground(renderTarget, viewport, Region::infinite());
++    if (!paintStartupWallpaper(renderTarget, viewport, viewport.deviceRect())) {
++        return false;
++    }
+
+     for (const Phase2Data &paintData : std::as_const(m_paintContext.phase2Data)) {
+         if (!paintWindow(renderTarget, viewport, paintData.item, paintData.mask, paintData.deviceRegion)) {
+@@ -779,6 +819,9 @@ bool WorkspaceScene::paintSimpleScreen(const RenderTarget &renderTarget, const R
+     }
+
+     renderer->renderBackground(renderTarget, viewport, visible);
++    if (!paintStartupWallpaper(renderTarget, viewport, visible)) {
++        return false;
++    }
+
+     for (const Phase2Data &paintData : std::as_const(m_paintContext.phase2Data)) {
+         if (!paintWindow(renderTarget, viewport, paintData.item, paintData.mask, paintData.deviceRegion)) {
+diff --git a/src/scene/workspacescene.h b/src/scene/workspacescene.h
+index 21d56df..f4bb93b 100644
+--- a/src/scene/workspacescene.h
++++ b/src/scene/workspacescene.h
+@@ -18,6 +18,7 @@ namespace KWin
+ class DragAndDropIconItem;
+ class EffectWindow;
+ class EglContext;
++class ImageItem;
+ class Item;
+ class WindowItem;
+ class WindowPaintData;
+@@ -116,7 +117,9 @@ private:
+     void createDndIconItem();
+     void destroyDndIconItem();
+     void updateCursor();
++    bool paintStartupWallpaper(const RenderTarget &target, const RenderViewport &viewport, const Region &region);
+
++    std::unique_ptr<ImageItem> m_startupWallpaper;
+     PaintContext m_paintContext;
+     std::unique_ptr<Item> m_containerItem;
+     std::unique_ptr<Item> m_overlayItem;
