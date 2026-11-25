@@ -12,9 +12,34 @@ screen. Keep this separate from the lock wallpaper handoff.
 3. Try it in a disposable Wayland session. Check for a visible black gap,
    a jump in wallpaper crop or scale, and any extra wait before desktop input.
 
-If there is still a gap, distinguish black rendered by the new desktop
-compositor from a display blank during the compositor switch before choosing a
-fix. Matching wallpaper alone does not guarantee continuous output.
+## What already exists
+
+Plasma 6.8.3 lets you [disable KSplash](https://github.com/KDE/plasma-desktop/blob/v6.8.3/kcms/ksplash/kcm.cpp).
+[Older image splashes](https://gist.github.com/hugmanrique/15e477d3c3a22e07f067e44ca76b844c)
+are examples, not verified drop-ins. A [KDE discussion](https://discuss.kde.org/t/seamless-visual-log-in-transition-without-vt-blinking/44951)
+proposes nearly this exact handoff, but we found no verified implementation
+for Plasma Login Manager 6.8.3.
+
+## If the splash is not enough
+
+First distinguish a black frame rendered by the incoming KWin from a display
+blank during the virtual-terminal switch. Compare one fresh sign-in with
+Splash Screen set to None and one with a matched wallpaper-only splash. If
+the black interval precedes the splash, log VT activation and KWin's first
+presentation in an isolated test before patching either compositor.
+
+[Plasma Login Manager 6.8.3](https://github.com/KDE/plasma-login-manager/blob/v6.8.3/src/daemon/Display.cpp)
+uses separate compositors and VTs. Do not wait for the incoming compositor
+to present a physical frame before activating its VT. If the black comes
+from KWin, try a wallpaper-backed first frame after normal activation,
+using the same on-disk image and crop. Title, animation and unblur can wait.
+If the switch itself clears the display, the incoming wallpaper cannot
+bridge that interval. KWin already uses
+[`drmModeCloseFB`](https://github.com/KDE/kwin/blob/v6.8.3/src/backends/drm/drm_buffer.cpp),
+which can preserve the old framebuffer while it is still scanned out;
+it does not guarantee scanout across a modeset or link retrain. Do not
+change seat ownership or redesign login for a residual hardware blink
+without evidence that a small fix can remove it.
 
 Start with the simplest approach that looks smooth on the target machine.
 Do not alter the live login configuration during prototyping. This project
