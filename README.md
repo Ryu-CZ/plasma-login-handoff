@@ -1,8 +1,16 @@
 # Plasma login wallpaper handoff
 
-A personal Plasma Wayland project: after sign-in, keep the login wallpaper
-visible until the desktop appears, without a black flash or a branded loading
-screen. Keep this separate from the lock wallpaper handoff.
+## Finished experience
+
+After successful sign-in, the login controls disappear and the wallpaper
+becomes sharp. The same image stays visible, without a crop or scale jump,
+until the desktop appears. No black frame or display blank, no logo or spinner,
+and no artificial wait before the desktop accepts input. This is for a fresh
+Plasma Wayland login on this PC, not lock or unlock.
+
+A wallpaper-only splash is the first prototype, not the success criterion.
+Verify the finished transition on the physical display during a fresh login;
+an offscreen preview cannot establish that it is seamless.
 
 ## Preview the wallpaper-only splash
 
