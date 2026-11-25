@@ -4,13 +4,34 @@ A personal Plasma Wayland project: after sign-in, keep the login wallpaper
 visible until the desktop appears, without a black flash or a branded loading
 screen. Keep this separate from the lock wallpaper handoff.
 
-## First prototype
+## Preview the wallpaper-only splash
 
-1. Use the same static image in Plasma Login Manager and the desktop.
-2. Check whether a wallpaper-only Plasma splash can replace the loading
-   animation on the installed Plasma version.
-3. Try it in a disposable Wayland session. Check for a visible black gap,
-   a jump in wallpaper crop or scale, and any extra wait before desktop input.
+The `org.local.wallpaperhandoff` package uses one centered, cropped local
+image and no logo, spinner, or animation. It does not delay the normal KSplash
+exit. Plasma 6.8.3 loaded the staged package by ID in an offscreen smoke test;
+a fresh sign-in and the physical display transition are not verified yet.
+
+From the project directory, run this in Bash on Wayland. Point `image` at the
+sharp desktop wallpaper. Use a JPEG near your display resolution to keep
+decoding quick. The sign-in wallpaper can stay partially blurred.
+
+```bash
+(
+set -eu
+image="$HOME/Pictures/desktop-wallpaper.jpg"
+test -r "$image"
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+cp -a org.local.wallpaperhandoff "$tmp/"
+cp -- "$image" "$tmp/org.local.wallpaperhandoff/contents/splash/wallpaper.jpg"
+dbus-run-session -- ksplashqml --test --window --nofork "$tmp/org.local.wallpaperhandoff"
+)
+```
+
+This opens a preview and does not select a theme or modify the login screen.
+The test window closes automatically. Check the image and crop; this preview
+cannot measure a black interval during real sign-in. The image is not tracked
+in Git.
 
 ## What already exists
 
