@@ -1,5 +1,22 @@
 # Reversible test on this PC
 
+## Physical result
+
+After enabling the test build and signing out and back in, the user reported
+“looks smooth” and “wallpaper also looks continuous.” The active service
+was verified to be running both the test wrapper and its KWin child, with
+the wallpaper-only KSplash selected. Both the original lock override and
+the reversible test override were present. Plasma's journal showed normal
+completion of the splash service. No PLM configuration was changed for
+this test.
+
+This is a visual pass for this PC, not frame-by-frame measurement or a
+separate verification of lock behavior, input latency, or exact pixel
+identity. The two wallpaper settings referenced different files, but the
+user observed no visible discontinuity. The test build remains enabled.
+
+## Test procedure
+
 This is a native display test of the prototype, not a permanent install.
 It leaves the existing lock-handoff prefix and both lock-handoff overrides
 in place. Do not restart KWin or log out before the test is ready.
