@@ -10,10 +10,20 @@ the reversible test override were present. Plasma's journal showed normal
 completion of the splash service. No PLM configuration was changed for
 this test.
 
-This is a visual pass for this PC, not frame-by-frame measurement or a
-separate verification of lock behavior, input latency, or exact pixel
-identity. The two wallpaper settings referenced different files, but the
-user observed no visible discontinuity. The test build remains enabled.
+After selecting the sharp desktop JPEG as the greeter's wallpaper source,
+the user confirmed all three requested checks on a fresh physical login:
+the wallpaper sharpened without a visible black flash, jump, or branding;
+the application launcher responded on the first click after the desktop
+appeared; and Meta+L and unlock behaved normally. The startup frame and
+KSplash use byte-identical copies of the desktop JPEG.
+
+At the user's request, the previous Vandal split wallpaper was then
+restored in PLM. Its installed file was verified byte-for-byte against
+the image configured for the lock screen. The user signed out and back in
+again and reported it “still looks nice.” The combined KWin wrapper and
+child and the wallpaper-only splash were verified active afterward.
+The test build remains enabled. These are visual and functional checks
+on this PC, not frame-by-frame or input-latency measurements.
 
 ## Test procedure
 
