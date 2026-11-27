@@ -77,3 +77,50 @@ bash ~/sandbox/pi/plasma-login-handoff/physical/test-session.sh rollback
 
 This removes only the test override and theme and restores the saved
 KSplash configuration. Do not remove the original lock-handoff overrides.
+
+## Sign-in dark frame (2026-11-27)
+
+After a sign-in at 12:47 the user saw one dark frame. `kwin-6.8.3-login-trace.patch`
+(applied on top of the combined source and `kwin-6.8.3-splash-hold.patch`) adds `login-trace:` journal lines,
+active only with `KWIN_LOGIN_TRACE=1` and only for the first 20 seconds.
+They cover the KMS state at takeover and whether a modeset happened, the
+first commits, the startup wallpaper's load and retirement, and each
+painted frame. For each frame it logs brightness at 25 sample points, the
+window stack, and the brightness of each window's own buffer.
+
+In the disposable VM, plasmashell's desktop window first maps with an
+all-black buffer, under KSplash. In 2 of 3 completed logins, KSplash
+exited before Plasma replaced that buffer. One frame (~13 ms) was then
+fully black, and the next showed the wallpaper. Neither KMS nor the
+startup wallpaper caused it. The wallpaper is underneath, so the opaque
+desktop window hides it. This PC sets `AnimationDurationFactor=0`, so
+KSplash also disappears in a single frame here.
+
+Two traced physical sign-ins (13:34 and 13:35) confirmed it. At 13:34
+Plasma's desktop window mapped black before KSplash (~0.25 s dark).
+KSplash then closed at 13:34:57.9, while the desktop buffer was still
+black, and the screen stayed black until Plasma committed its wallpaper
+at 13:35:00.96. That is about 3 s, longer than usual because the trace
+slows painting. The user was not watching that sign-in. At 13:35 Plasma
+painted before KSplash closed, and the user saw a smooth sign-in. Both
+sign-ins also did a 0.3 s modeset that switched off eDP-1 (the greeter
+had lit it). HDMI kept its mode, and the trace saw no dark frame from it.
+
+`kwin-6.8.3-splash-hold.patch` (on top of the combined source) keeps the
+closed KSplash window painted until each desktop window present at close
+time commits a buffer, a lock starts, or 5 s pass. With it, 4 of 4 VM
+logins had no dark frame. Each found the desktop still black when KSplash
+closed, and released 0–9 ms later on the wallpaper frame.
+
+To trace one physical sign-in (on top of the enabled test, which is required):
+
+```bash
+bash physical/trace-session.sh stage ~/.cache/plasma-login-handoff/diag-build  # once
+bash physical/trace-session.sh enable    # adds 96-login-trace.conf, daemon-reload
+# log out, sign in, then:
+bash physical/trace-session.sh log
+bash physical/trace-session.sh rollback  # removes only 96-login-trace.conf
+```
+
+If graphical login fails, use **Ctrl+Alt+F3** and run
+`bash ~/sandbox/pi/plasma-login-handoff/physical/trace-session.sh rollback`.

@@ -1,0 +1,658 @@
+diff --git a/src/backends/drm/drm_commit.cpp b/src/backends/drm/drm_commit.cpp
+index f3df10a..6c0c9a4 100644
+--- a/src/backends/drm/drm_commit.cpp
++++ b/src/backends/drm/drm_commit.cpp
+@@ -15,9 +15,12 @@
+ #include "drm_gpu.h"
+ #include "drm_object.h"
+ #include "drm_property.h"
++#include "utils/logintrace.h"
+ 
+ #include <QCoreApplication>
+ #include <QThread>
++#include <atomic>
++#include <cstring>
+ #include <mutex>
+ #include <set>
+ 
+@@ -182,6 +185,71 @@ std::expected<void, OutputError> DrmAtomicCommit::commitModeset()
+     return doCommit(DRM_MODE_ATOMIC_ALLOW_MODESET);
+ }
+ 
++static QByteArray tracePropertyValue(int fd, const char *name, uint64_t value)
++{
++    if (value != 0 && strcmp(name, "MODE_ID") == 0) {
++        if (drmModePropertyBlobRes *blob = drmModeGetPropertyBlob(fd, value)) {
++            QByteArray text;
++            if (blob->length == sizeof(drm_mode_modeinfo)) {
++                const auto mode = static_cast<const drm_mode_modeinfo *>(blob->data);
++                text = QByteArray(mode->name) + "@" + QByteArray::number(mode->vrefresh) + " clock=" + QByteArray::number(mode->clock);
++            }
++            drmModeFreePropertyBlob(blob);
++            if (!text.isEmpty()) {
++                return text;
++            }
++        }
++    }
++    return QByteArray::number(qulonglong(value));
++}
++
++// Which kernel properties this commit actually changes. The first three real
++// commits and every modeset are listed in full; later ones only when they turn a
++// CRTC, mode or plane on or off.
++static void traceCommit(int fd, const drm_mode_atomic &data,
++                        const std::unordered_map<uint32_t, std::unordered_map<uint32_t, uint64_t>> &properties)
++{
++    static std::atomic<int> s_commits = 0;
++    const int number = ++s_commits;
++    const bool modeset = data.flags & DRM_MODE_ATOMIC_ALLOW_MODESET;
++    const bool full = number <= 3 || modeset;
++    if (full) {
++        const char *seamless = "not tested";
++        if (modeset) {
++            drm_mode_atomic test = data;
++            test.flags = DRM_MODE_ATOMIC_TEST_ONLY | DRM_MODE_ATOMIC_NONBLOCK;
++            test.user_data = 0;
++            seamless = drmIoctl(fd, DRM_IOCTL_MODE_ATOMIC, &test) == 0 ? "accepted" : strerror(errno);
++        }
++        qWarning("login-trace: commit #%d flags=0x%x allow-modeset=%d; same commit without allow-modeset: %s", number, data.flags, modeset, seamless);
++    }
++    for (const auto &[object, wanted] : properties) {
++        drmModeObjectProperties *current = drmModeObjectGetProperties(fd, object, DRM_MODE_OBJECT_ANY);
++        if (!current) {
++            continue;
++        }
++        for (uint32_t i = 0; i < current->count_props; ++i) {
++            const auto it = wanted.find(current->props[i]);
++            if (it == wanted.end() || it->second == current->prop_values[i]) {
++                continue;
++            }
++            drmModePropertyRes *property = drmModeGetProperty(fd, current->props[i]);
++            if (!property) {
++                continue;
++            }
++            const bool onOff = strcmp(property->name, "ACTIVE") == 0 || strcmp(property->name, "MODE_ID") == 0
++                || strcmp(property->name, "CRTC_ID") == 0 || (strcmp(property->name, "FB_ID") == 0 && (it->second == 0 || current->prop_values[i] == 0));
++            if (full || onOff) {
++                qWarning("login-trace: commit #%d object %u %s: %s -> %s", number, object, property->name,
++                         tracePropertyValue(fd, property->name, current->prop_values[i]).constData(),
++                         tracePropertyValue(fd, property->name, it->second).constData());
++            }
++            drmModeFreeProperty(property);
++        }
++        drmModeFreeObjectProperties(current);
++    }
++}
++
+ std::expected<void, OutputError> DrmAtomicCommit::doCommit(uint32_t flags)
+ {
+     std::vector<uint32_t> objects;
+@@ -214,8 +282,17 @@ std::expected<void, OutputError> DrmAtomicCommit::doCommit(uint32_t flags)
+         .reserved = 0,
+         .user_data = flags & DRM_MODE_PAGE_FLIP_EVENT ? registerPageflip() : 0,
+     };
++    const bool trace = !(flags & DRM_MODE_ATOMIC_TEST_ONLY) && loginTraceActive();
++    if (trace) {
++        traceCommit(m_gpu->fd(), commitData, m_properties);
++    }
+     const bool success = drmIoctl(m_gpu->fd(), DRM_IOCTL_MODE_ATOMIC, &commitData) == 0;
+     if (!success) {
++        const int commitError = errno;
++        if (trace) {
++            qWarning("login-trace: commit FAILED: %s", strerror(commitError));
++        }
++        errno = commitError;
+         return errnoToError();
+     }
+     return {};
+diff --git a/src/backends/drm/drm_gpu.cpp b/src/backends/drm/drm_gpu.cpp
+index 9845d25..034dcc5 100644
+--- a/src/backends/drm/drm_gpu.cpp
++++ b/src/backends/drm/drm_gpu.cpp
+@@ -27,6 +27,7 @@
+ #include "drm_plane.h"
+ #include "drm_virtual_output.h"
+ #include "utils/envvar.h"
++#include "utils/logintrace.h"
+ 
+ #include <QFile>
+ #include <algorithm>
+@@ -60,6 +61,83 @@ namespace KWin
+ static const std::optional<bool> s_modifiersEnv = environmentVariableBoolValue("KWIN_DRM_USE_MODIFIERS");
+ static const std::optional<bool> s_colorPipelineEnv = environmentVariableBoolValue("KWIN_DRM_USE_COLOR_PIPELINE");
+ 
++// What the kernel is scanning out right now, read directly from it.
++static void traceKmsState(int fd, const char *when)
++{
++    if (drmModeRes *resources = drmModeGetResources(fd)) {
++        for (int i = 0; i < resources->count_crtcs; ++i) {
++            if (drmModeCrtc *crtc = drmModeGetCrtc(fd, resources->crtcs[i])) {
++                if (crtc->mode_valid || crtc->buffer_id) {
++                    qWarning("login-trace: kms %s: crtc %u active-mode=%s@%u fb=%u", when, crtc->crtc_id,
++                             crtc->mode_valid ? crtc->mode.name : "none", crtc->mode.vrefresh, crtc->buffer_id);
++                }
++                drmModeFreeCrtc(crtc);
++            }
++        }
++        drmModeFreeResources(resources);
++    }
++    int planeCount = 0;
++    if (drmModePlaneRes *planes = drmModeGetPlaneResources(fd)) {
++        for (uint32_t i = 0; i < planes->count_planes; ++i) {
++            if (drmModePlane *plane = drmModeGetPlane(fd, planes->planes[i])) {
++                if (plane->crtc_id || plane->fb_id) {
++                    ++planeCount;
++                    qWarning("login-trace: kms %s: plane %u crtc=%u fb=%u", when, plane->plane_id, plane->crtc_id, plane->fb_id);
++                }
++                drmModeFreePlane(plane);
++            }
++        }
++        drmModeFreePlaneResources(planes);
++    }
++    qWarning("login-trace: kms %s: %d plane(s) in use", when, planeCount);
++}
++
++// Keep a reference to each picture on screen. Only the current DRM master may
++// read it, which this compositor is at takeover.
++static void traceKeepInheritedFrames(int fd)
++{
++    drmModeRes *resources = drmModeGetResources(fd);
++    if (!resources) {
++        return;
++    }
++    for (int i = 0; i < resources->count_crtcs; ++i) {
++        drmModeCrtc *crtc = drmModeGetCrtc(fd, resources->crtcs[i]);
++        if (!crtc) {
++            continue;
++        }
++        if (drmModeFB2 *fb = crtc->buffer_id ? drmModeGetFB2(fd, crtc->buffer_id) : nullptr) {
++            DmaBufAttributes frame;
++            frame.width = fb->width;
++            frame.height = fb->height;
++            frame.format = fb->pixel_format;
++            frame.modifier = (fb->flags & DRM_MODE_FB_MODIFIERS) ? fb->modifier : DRM_FORMAT_MOD_INVALID;
++            frame.device = 0;
++            for (int plane = 0; plane < 4 && fb->handles[plane]; ++plane) {
++                int prime = -1;
++                if (drmPrimeHandleToFD(fd, fb->handles[plane], DRM_CLOEXEC, &prime) != 0) {
++                    break;
++                }
++                frame.fd[plane] = FileDescriptor{prime};
++                frame.offset[plane] = fb->offsets[plane];
++                frame.pitch[plane] = fb->pitches[plane];
++                frame.planeCount = plane + 1;
++            }
++            for (int plane = 0; plane < 4 && fb->handles[plane]; ++plane) {
++                if (std::find(fb->handles, fb->handles + plane, fb->handles[plane]) == fb->handles + plane) {
++                    drmCloseBufferHandle(fd, fb->handles[plane]);
++                }
++            }
++            qWarning("login-trace: inherited fb %u %ux%u: %d buffer plane(s) readable", crtc->buffer_id, fb->width, fb->height, frame.planeCount);
++            if (frame.planeCount > 0) {
++                loginTraceInheritedFrames().push_back(std::move(frame));
++            }
++            drmModeFreeFB2(fb);
++        }
++        drmModeFreeCrtc(crtc);
++    }
++    drmModeFreeResources(resources);
++}
++
+ DrmGpu::DrmGpu(DrmBackend *backend, int fd, std::unique_ptr<DrmDevice> &&device)
+     : m_fd(fd)
+     , m_drmDevice(std::move(device))
+@@ -106,6 +184,10 @@ DrmGpu::DrmGpu(DrmBackend *backend, int fd, std::unique_ptr<DrmDevice> &&device)
+     connect(m_socketNotifier.get(), &QSocketNotifier::activated, this, &DrmGpu::dispatchEvents);
+ 
+     initDrmResources();
++    if (loginTraceActive()) {
++        traceKmsState(m_fd, "at takeover");
++        traceKeepInheritedFrames(m_fd);
++    }
+ 
+     if (m_atomicModeSetting == false) {
+         m_asyncPageflipSupported = drmGetCap(fd, DRM_CAP_ASYNC_PAGE_FLIP, &capability) == 0 && capability == 1;
+@@ -832,7 +914,17 @@ void DrmGpu::doModeset()
+         return;
+     }
+     m_inModeset = true;
++    const bool trace = loginTraceActive();
++    QElapsedTimer duration;
++    if (trace) {
++        traceKmsState(m_fd, "before modeset");
++        duration.start();
++    }
+     const auto ret = DrmPipeline::commitPipelines(pipelines, this, DrmPipeline::CommitMode::CommitModeset, unusedModesetObjects());
++    if (trace) {
++        qWarning("login-trace: modeset of %d pipeline(s) %s after %lld ms", int(pipelines.size()), ret ? "succeeded" : "FAILED",
++                 static_cast<long long>(duration.elapsed()));
++    }
+     for (DrmPipeline *pipeline : std::as_const(pipelines)) {
+         if (pipeline->modesetPresentPending()) {
+             pipeline->resetModesetPresentPending();
+diff --git a/src/backends/drm/drm_pipeline.cpp b/src/backends/drm/drm_pipeline.cpp
+index 3a69f8d..7e8d3e3 100644
+--- a/src/backends/drm/drm_pipeline.cpp
++++ b/src/backends/drm/drm_pipeline.cpp
+@@ -8,6 +8,7 @@
+ */
+ 
+ #include "drm_pipeline.h"
++#include "utils/logintrace.h"
+ 
+ #include <errno.h>
+ 
+@@ -154,6 +155,10 @@ std::expected<void, OutputError> DrmPipeline::commitPipelinesAtomic(const QList<
+             auto commit = std::make_unique<DrmAtomicCommit>(pipeline->gpu(), QList{pipeline});
+             return pipeline->prepareAtomicCommit(commit.get(), CommitMode::TestAllowModeset, frame) && commit->test();
+         });
++        if (loginTraceActive()) {
++            qWarning("login-trace: configuration test for %d pipeline(s): kernel accepts it %s", int(pipelines.size()),
++                     withoutModeset ? "without a modeset" : "only with a modeset");
++        }
+         for (DrmPipeline *pipeline : pipelines) {
+             pipeline->m_pending.needsModeset = !withoutModeset;
+             pipeline->m_pending.needsModesetProperties = true;
+diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
+index a623bd9..3cfb183 100644
+--- a/src/scene/workspacescene.cpp
++++ b/src/scene/workspacescene.cpp
+@@ -66,6 +66,8 @@
+ #include "effect/effecthandler.h"
+ #include "opengl/eglbackend.h"
+ #include "opengl/eglcontext.h"
++#include "opengl/glframebuffer.h"
++#include "opengl/gltexture.h"
+ #include "scene/backgroundeffectitem.h"
+ #include "scene/decorationitem.h"
+ #include "scene/dndiconitem.h"
+@@ -75,6 +77,7 @@
+ #include "scene/surfaceitem.h"
+ #include "scene/windowitem.h"
+ #include "utils/envvar.h"
++#include "utils/logintrace.h"
+ #include "wayland/seat.h"
+ #include "wayland/surface.h"
+ #include "wayland_server.h"
+@@ -88,6 +91,7 @@
+ #include <QImageReader>
+ #include <QTimer>
+ #include <QtMath>
++#include <epoxy/gl.h>
+ 
+ namespace KWin
+ {
+@@ -96,6 +100,11 @@ namespace KWin
+ // Scene
+ //****************************************
+ 
++namespace
++{
++void loginTraceInherited();
++}
++
+ WorkspaceScene::WorkspaceScene()
+     : m_containerItem(std::make_unique<RootItem>(this))
+     , m_overlayItem(std::make_unique<RootItem>(this))
+@@ -103,6 +112,8 @@ WorkspaceScene::WorkspaceScene()
+ {
+     const auto startupPath = qEnvironmentVariable("KWIN_LOGIN_VM_WALLPAPER");
+     if (!startupPath.isEmpty() && ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::Unlocked) {
++        QElapsedTimer decode;
++        decode.start();
+         QImageReader reader(startupPath);
+         const QSize size = reader.size();
+         if (size.isValid() && size.width() <= 4096 && size.height() <= 4096) {
+@@ -110,14 +121,21 @@ WorkspaceScene::WorkspaceScene()
+             if (!image.isNull()) {
+                 m_startupWallpaper = std::make_unique<ImageItem>();
+                 m_startupWallpaper->setImage(image);
+-                const auto retire = [this] {
++                const auto retire = [this](const char *reason) {
+                     if (m_startupWallpaper) {
++                        if (loginTraceActive()) {
++                            qWarning("login-trace: startup wallpaper retired (%s)", reason);
++                        }
+                         m_startupWallpaper.reset();
+                         addRepaintFull();
+                     }
+                 };
+-                connect(ScreenLocker::KSldApp::self(), &ScreenLocker::KSldApp::aboutToLock, this, retire);
+-                QTimer::singleShot(10000, this, retire);
++                connect(ScreenLocker::KSldApp::self(), &ScreenLocker::KSldApp::aboutToLock, this, [retire] {
++                    retire("lock");
++                });
++                QTimer::singleShot(10000, this, [retire] {
++                    retire("10 s timer");
++                });
+                 // Plasma can map its desktop with a black first frame and only
+                 // paint the wallpaper after KSplash has gone. Keep the closed
+                 // splash on screen until the desktop has presented again.
+@@ -130,6 +148,12 @@ WorkspaceScene::WorkspaceScene()
+                 });
+             }
+         }
++        if (loginTraceActive()) {
++            qWarning("login-trace: startup wallpaper %s, %dx%d, %lld ms", m_startupWallpaper ? "loaded" : "NOT loaded",
++                     size.width(), size.height(), static_cast<long long>(decode.elapsed()));
++        }
++    } else if (loginTraceActive()) {
++        qWarning("login-trace: startup wallpaper not requested or screen locked");
+     }
+     setGeometry(workspace()->geometry());
+     connect(workspace(), &Workspace::geometryChanged, this, [this]() {
+@@ -848,10 +872,184 @@ void WorkspaceScene::paint(const RenderTarget &renderTarget, const QPoint &devic
+         return;
+     }
+ 
++    if (loginTraceActive() && effects->isOpenGLCompositing()) {
++        loginTraceInherited();
++        traceLoginFrame(renderTarget.size());
++    }
++
+     Q_EMIT frameRendered();
+     renderer->endFrame();
+ }
+ 
++namespace
++{
++struct LoginTraceSample
++{
++    int low = 255;
++    int mean = 0;
++    int high = 0;
++    bool failed = false;
++};
++
++// Brightness of 25 evenly spaced pixels of the bound framebuffer.
++LoginTraceSample loginTraceSample(const QSize &size)
++{
++    LoginTraceSample result;
++    GLint packBuffer = 0;
++    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &packBuffer);
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
++    while (glGetError() != GL_NO_ERROR) {
++    }
++    int sum = 0;
++    for (int row = 0; row < 5; ++row) {
++        for (int column = 0; column < 5; ++column) {
++            uint8_t pixel[4] = {};
++            glReadPixels((2 * column + 1) * size.width() / 10, (2 * row + 1) * size.height() / 10, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
++            const int luma = (pixel[0] * 2126 + pixel[1] * 7152 + pixel[2] * 722) / 10000;
++            result.low = std::min(result.low, luma);
++            result.high = std::max(result.high, luma);
++            sum += luma;
++        }
++    }
++    result.mean = sum / 25;
++    result.failed = glGetError() != GL_NO_ERROR;
++    glBindBuffer(GL_PIXEL_PACK_BUFFER, packBuffer);
++    return result;
++}
++
++// Brightness of a client's current buffer, to tell a window that submitted
++// black from black painted by the compositor.
++QString loginTraceBuffer(const Window *window)
++{
++    const auto surface = window->surface();
++    GraphicsBuffer *buffer = surface ? surface->buffer() : nullptr;
++    if (!buffer) {
++        return QStringLiteral(" buffer=none");
++    }
++    const QSize size = buffer->size();
++    LoginTraceSample sample;
++    QString kind;
++    if (buffer->singlePixelAttributes()) {
++        return QStringLiteral(" buffer=single-pixel");
++    } else if (buffer->shmAttributes()) {
++        kind = QStringLiteral("shm");
++        GraphicsBufferView view(buffer);
++        const QImage *image = view.image();
++        if (!image || image->isNull()) {
++            return QStringLiteral(" buffer=shm-unmappable");
++        }
++        int sum = 0;
++        for (int row = 0; row < 5; ++row) {
++            for (int column = 0; column < 5; ++column) {
++                const int luma = qGray(image->pixel((2 * column + 1) * image->width() / 10, (2 * row + 1) * image->height() / 10));
++                sample.low = std::min(sample.low, luma);
++                sample.high = std::max(sample.high, luma);
++                sum += luma;
++            }
++        }
++        sample.mean = sum / 25;
++    } else if (const DmaBufAttributes *attributes = buffer->dmabufAttributes()) {
++        kind = QStringLiteral("dmabuf");
++        const auto context = EglContext::currentContext();
++        const auto texture = context ? context->importDmaBufAsTexture(*attributes) : nullptr;
++        if (!texture) {
++            return QStringLiteral(" buffer=dmabuf-unimportable");
++        }
++        GLFramebuffer framebuffer(texture.get());
++        if (!framebuffer.valid()) {
++            return QStringLiteral(" buffer=dmabuf-unreadable");
++        }
++        GLFramebuffer::pushFramebuffer(&framebuffer);
++        sample = loginTraceSample(size);
++        GLFramebuffer::popFramebuffer();
++    } else {
++        return QStringLiteral(" buffer=other");
++    }
++    return QStringLiteral(" buffer=%1 %2x%3 luma %4/%5/%6%7")
++        .arg(kind)
++        .arg(size.width())
++        .arg(size.height())
++        .arg(sample.low)
++        .arg(sample.mean)
++        .arg(sample.high)
++        .arg(sample.failed ? QStringLiteral(" READBACK-FAILED") : QString());
++}
++
++// What the previous compositor left on screen.
++void loginTraceInherited()
++{
++    for (const DmaBufAttributes &frame : loginTraceInheritedFrames()) {
++        const auto context = EglContext::currentContext();
++        const auto texture = context ? context->importDmaBufAsTexture(frame) : nullptr;
++        if (!texture) {
++            qWarning("login-trace: inherited frame %dx%d could not be imported", frame.width, frame.height);
++            continue;
++        }
++        GLFramebuffer framebuffer(texture.get());
++        if (!framebuffer.valid()) {
++            qWarning("login-trace: inherited frame %dx%d could not be read", frame.width, frame.height);
++            continue;
++        }
++        GLFramebuffer::pushFramebuffer(&framebuffer);
++        const LoginTraceSample sample = loginTraceSample(QSize(frame.width, frame.height));
++        GLFramebuffer::popFramebuffer();
++        qWarning("login-trace: inherited frame %dx%d luma min=%d mean=%d max=%d%s%s", frame.width, frame.height, sample.low, sample.mean,
++                 sample.high, sample.high < 24 ? " DARK" : "", sample.failed ? " READBACK-FAILED" : "");
++    }
++    loginTraceInheritedFrames().clear();
++}
++}
++
++// Sample 25 pixels of the finished frame and describe what was painted. Logs the
++// first 30 frames of each output, then only changes and dark frames.
++void WorkspaceScene::traceLoginFrame(const QSize &size) const
++{
++    struct State
++    {
++        int frames = 0;
++        int mean = -1;
++        QString windows;
++    };
++    static QHash<QString, State> states;
++
++    const LoginTraceSample sample = loginTraceSample(size);
++
++    QString windows = m_startupWallpaper ? QStringLiteral("startup-wallpaper") : QStringLiteral("no-startup-wallpaper");
++    for (WindowItem *item : stacking_order) {
++        const Window *window = item->window();
++        const auto geometry = window->frameGeometry();
++        windows += QStringLiteral(" | %1 layer=%2 %3x%4+%5+%6 opacity=%7")
++                       .arg(window->resourceClass())
++                       .arg(int(window->layer()))
++                       .arg(geometry.width())
++                       .arg(geometry.height())
++                       .arg(geometry.x())
++                       .arg(geometry.y())
++                       .arg(window->opacity());
++        if (window->isDeleted()) {
++            windows += QStringLiteral(" closed");
++        }
++        if (!item->isVisible()) {
++            windows += QStringLiteral(" hidden");
++        }
++    }
++
++    const QString output = painted_screen ? painted_screen->name() : QStringLiteral("?");
++    State &state = states[output];
++    const int frame = state.frames++;
++    if (frame < 30 || windows != state.windows || std::abs(sample.mean - state.mean) > 6 || sample.high < 24 || sample.failed) {
++        qWarning("login-trace: frame %s #%d luma min=%d mean=%d max=%d%s%s [%s]", qPrintable(output), frame, sample.low, sample.mean,
++                 sample.high, sample.high < 24 ? " DARK" : "", sample.failed ? " READBACK-FAILED" : "", qPrintable(windows));
++        for (WindowItem *item : stacking_order) {
++            const Window *window = item->window();
++            qWarning("login-trace: frame %s #%d window %s%s", qPrintable(output), frame, qPrintable(window->resourceClass()),
++                     qPrintable(loginTraceBuffer(window)));
++        }
++        state.mean = sample.mean;
++        state.windows = windows;
++    }
++}
++
+ // the function that'll be eventually called by paintScreen() above
+ bool WorkspaceScene::finalPaintScreen(const RenderTarget &renderTarget, const RenderViewport &viewport, int mask, const Region &deviceRegion, LogicalOutput *screen)
+ {
+@@ -874,38 +1072,42 @@ public:
+         , m_pending(desktops.begin(), desktops.end())
+         , m_repaint(std::move(repaint))
+     {
++        m_elapsed.start();
+         m_splash->ref();
+         for (SurfaceInterface *surface : desktops) {
+             connect(surface, &SurfaceInterface::committed, this, [this, surface] {
+                 if (surface->buffer()) {
+-                    settle(surface);
++                    settle(surface, "desktop presented");
+                 }
+             });
+             connect(surface, &QObject::destroyed, this, [this, surface] {
+-                settle(surface);
++                settle(surface, "desktop gone");
+             });
+         }
+         connect(ScreenLocker::KSldApp::self(), &ScreenLocker::KSldApp::aboutToLock, this, [this] {
+-            release();
++            release("lock");
+         });
+         QTimer::singleShot(5000, this, [this] {
+-            release();
++            release("5 s timeout");
+         });
+     }
+ 
+ private:
+-    void settle(SurfaceInterface *surface)
++    void settle(SurfaceInterface *surface, const char *reason)
+     {
+         if (m_pending.remove(surface) && m_pending.isEmpty()) {
+-            release();
++            release(reason);
+         }
+     }
+ 
+-    void release()
++    void release(const char *reason)
+     {
+         if (!m_splash) {
+             return;
+         }
++        if (loginTraceActive()) {
++            qWarning("login-trace: closed splash released (%s) after %lld ms", reason, static_cast<long long>(m_elapsed.elapsed()));
++        }
+         std::exchange(m_splash, nullptr)->unref();
+         m_repaint();
+         deleteLater();
+@@ -914,6 +1116,7 @@ private:
+     Window *m_splash;
+     QSet<SurfaceInterface *> m_pending;
+     std::function<void()> m_repaint;
++    QElapsedTimer m_elapsed;
+ };
+ }
+ 
+@@ -925,6 +1128,9 @@ void WorkspaceScene::holdClosedSplash(Window *splash)
+             desktops.append(window->surface());
+         }
+     }
++    if (loginTraceActive()) {
++        qWarning("login-trace: splash closed, holding it for %lld desktop(s)", static_cast<long long>(desktops.size()));
++    }
+     if (!desktops.isEmpty()) {
+         new ClosedSplashHold(splash, desktops, [this] {
+             addRepaintFull();
+diff --git a/src/scene/workspacescene.h b/src/scene/workspacescene.h
+index d5b6451..909f8b9 100644
+--- a/src/scene/workspacescene.h
++++ b/src/scene/workspacescene.h
+@@ -126,6 +126,7 @@ private:
+     [[nodiscard]] bool paintLockWallpaper(const RenderTarget &target, const RenderViewport &viewport, const Region &region, ItemRenderer *renderer);
+     bool paintStartupWallpaper(const RenderTarget &target, const RenderViewport &viewport, const Region &region);
+     void holdClosedSplash(Window *splash);
++    void traceLoginFrame(const QSize &size) const;
+ 
+     std::unique_ptr<ImageItem> m_startupWallpaper;
+     PaintContext m_paintContext;
+diff --git a/src/utils/logintrace.h b/src/utils/logintrace.h
+new file mode 100644
+index 0000000..0535032
+--- /dev/null
++++ b/src/utils/logintrace.h
+@@ -0,0 +1,44 @@
++/*
++    SPDX-License-Identifier: GPL-2.0-or-later
++*/
++#pragma once
++
++#include "core/graphicsbuffer.h"
++
++#include <QElapsedTimer>
++#include <QtGlobal>
++#include <vector>
++
++namespace KWin
++{
++
++/**
++ * Opt-in diagnostic for the sign-in handoff: true during the first 20 s of a
++ * compositor started with KWIN_LOGIN_TRACE set. Every line it enables begins
++ * with "login-trace:" in the journal.
++ */
++inline bool loginTraceActive()
++{
++    static const bool enabled = qEnvironmentVariableIsSet("KWIN_LOGIN_TRACE");
++    if (!enabled) {
++        return false;
++    }
++    static const QElapsedTimer timer = [] {
++        QElapsedTimer t;
++        t.start();
++        return t;
++    }();
++    return timer.elapsed() < 20000;
++}
++
++/**
++ * The pictures the displays were showing when this compositor took them over,
++ * kept so the first painted frame can report how bright they were.
++ */
++inline std::vector<DmaBufAttributes> &loginTraceInheritedFrames()
++{
++    static std::vector<DmaBufAttributes> frames;
++    return frames;
++}
++
++}
