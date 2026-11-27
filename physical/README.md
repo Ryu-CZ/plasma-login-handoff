@@ -148,3 +148,31 @@ It backs up the three test-prefix binaries to `pre-hold/`, installs the
 hold build and checks linkage. It takes effect at the next login. To undo,
 run `bash physical/hold-swap.sh revert`, from a text console
 (**Ctrl+Alt+F3**) if needed.
+
+## Dark frames on maintenance's build (17:32)
+
+After maintenance's migration, KWin and plasmashell come from
+`~/.local/opt/plasma-handoff/builds/20261127T170749-plasma6.8.3-qt6.12.1-382521f8`
+(KWin patches 6 and 7 are this repo's startup-wallpaper and splash-hold
+patches at a228b8c). The user saw black frames at the 17:32 sign-in. The
+startup and splash JPEGs are byte-identical to the 16:45 run, and the
+KSplash theme is unchanged. What differs from 16:45: the patched plasmashell
+(maintenance's build instead of the lock prefix's), and logout holder v7 for
+the greeter. Since v7 (17:02 and 17:32), the greeter's KWin logs "Atomic
+commit failed: EACCESS" right after the VT switch; at 13:35 and 16:45 it did
+not. The product hold has no logging, so the journal cannot show whether it
+engaged.
+
+`trace-maint.sh` traces one sign-in on that exact build: the same KWin
+sources (`~/.cache/plasma-handoff-maint/runs/<id>/src/kwin`) plus
+`kwin-6.8.3-login-trace.patch`, run with the build's libraries and ENV. Its
+drop-in `96-login-trace.conf` replaces the guard for KWin only. plasmashell
+still starts through its guard and follows `current`, and maintenance's
+health check skips a KWin without a matching guard decision.
+
+```bash
+bash physical/trace-maint.sh stage ~/.cache/plasma-login-handoff/mtrace-build  # done
+bash physical/trace-maint.sh enable     # only on the user's word
+bash physical/trace-maint.sh log        # after one sign-in
+bash physical/trace-maint.sh rollback
+```
