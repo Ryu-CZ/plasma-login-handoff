@@ -112,6 +112,14 @@ time commits a buffer, a lock starts, or 5 s pass. With it, 4 of 4 VM
 logins had no dark frame. Each found the desktop still black when KSplash
 closed, and released 0–9 ms later on the wallpaper frame.
 
+A traced physical sign-in with the hold (16:45) hit the race: KSplash
+closed at 16:45:18.84 while the desktop buffer was still black. The hold
+kept the splash painted and released it 22 ms later, when Plasma
+committed its wallpaper frame. No sampled frame was dark from KWin's
+first frame to the desktop with its panel, and the user reported no black
+or dimming. The trace was then rolled back. The live test build does not
+include the hold yet.
+
 To trace one physical sign-in (on top of the enabled test, which is required):
 
 ```bash
