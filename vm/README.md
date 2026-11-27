@@ -1,86 +1,72 @@
 # Disposable login test
 
-Run from the project root:
+Boots a throwaway VM and samples its emulated display around sign-in. It types
+the password through QMP into the real Plasma Login Manager (PLM) greeter, with
+no autologin.
+
+## Run
+
+From the repository root:
 
 ```bash
 mkdir -p ~/.cache/plasma-login-handoff
 bash vm/run.sh ~/.cache/plasma-handoff-6.8.3/vm \
     ~/.cache/plasma-login-handoff/run-$(date +%s)
+bash vm/classify.sh RESULTS_DIR     # black / magenta-center / other, per frame
 ```
 
-This reuses the CachyOS 6.8.3 base disk, kernel, relocated QEMU and
-previously signature-checked PLM/layer-shell packages from the lock project's
-cache. The runner checks package hashes, boots QEMU with no network and a
-snapshot disk, and mounts the payload read-only. No lock patches are loaded.
-The guest uses a throwaway account and a generated test image. QMP types
-into the real PLM greeter; this is not autologin.
+- Reuses the lock project's cache: CachyOS 6.8.3 base disk, kernel, relocated
+  QEMU, and the signature-checked PLM and layer-shell packages. The runner
+  checks the package hashes.
+- QEMU has no network, uses a snapshot disk and mounts the payload read-only.
+- Throwaway account, generated test image. No lock patches are loaded.
 
-The results directory contains a serial log, greeter screenshot, and sampled
-emulated display frames. Check the journal for `Service=plasmalogin`,
-`Type=wayland`, and a `Loading QUrl` pointing to the custom splash, not
-Breeze. This base image resolved Breeze as a fallback when the package was
-staged globally; staging in the guest user's data directory worked.
+## Results directory
 
-## First baseline
+Serial log, greeter screenshot, 250 frames sampled about every 40 ms, and
+`frames.tsv` with host timestamps.
 
-Run `run-1795612975`: real PAM login on VT 2; PLM wallpaper, custom splash,
-and desktop showed matching test artwork. Greeter controls were still visible
-in frame 014. Frames 015–019 were completely black (five samples at ~40 ms
-intervals), and frame 020 showed the wallpaper-only splash. By frame 046
-the desktop panel was visible. No branded splash appeared in this run.
+Check in the serial log:
 
-The splash alone is **not seamless**. QMP establishes what the emulated
-display showed, not whether the VT transition cleared it or the incoming
-compositor submitted black. It also cannot measure a physical display's
-signal blanking or rule out flashes between samples.
+- `Service=plasmalogin` and `Type=wayland`
+- a `Loading QUrl` that points to the custom splash, not Breeze. This base image
+  fell back to Breeze when the theme was installed globally; the guest user's
+  data directory works.
 
-## Diagnostic A/B
+## Patched KWin
 
-Astra reviewed the 6.8.3 startup and recommended changing only the
-incoming compositor's empty background to an obvious color for the first
-probe. The greeter compositor, VT switch, and normal shell startup stay
-unchanged. The marker is a guest diagnostic, not a login feature.
+| Patch in `patches/` | Effect |
+|---|---|
+| `kwin-6.8.3-marker.patch` | Logs the first atomic commit or legacy modeset. With `KWIN_MARKER=1`, magenta empty background in the user's compositor |
+| `kwin-6.8.3-startup-wallpaper.patch` | On top of the marker patch: the startup wallpaper prototype |
 
-Apply `patches/kwin-6.8.3-marker.patch` to clean KWin v6.8.3 and build
-`kwin_wayland` and `kwin_wayland_wrapper`. Point `KWIN_MARKER_BUILD` at the
-build directory and run the command above twice with fresh result directories:
-`KWIN_MARKER=0` (trace-only) and `KWIN_MARKER=1` (magenta background).
-A black interval replaced by magenta implicates incoming KWin painting.
-A remaining black interval cannot be attributed to the VT without more
-evidence. The first successful KMS ioctl trace is not a presentation timestamp;
-do not directly subtract guest journal timestamps from host screenshot times.
+1. Apply to a clean KWin v6.8.3 and build `kwin_wayland` and
+   `kwin_wayland_wrapper`.
+2. Set `KWIN_MARKER_BUILD` to the build directory and run as above, with a new
+   results directory each time:
 
-| Run | Transition samples |
-| --- | --- |
-| `ab-0-1795613438` (trace only) | 015–020 fully black |
-| `ab-1-1795613459` (magenta) | 015–021 magenta at center; no fully black samples |
-| `bootstrap-1795613589` (startup wallpaper) | No fully black samples in the 250-sample window; matching wallpaper before splash and desktop |
+| Test | Variables |
+|---|---|
+| Trace only | `KWIN_MARKER=0` |
+| Magenta background (default) | `KWIN_MARKER=1` |
+| Startup wallpaper | `KWIN_MARKER=0 KWIN_BOOTSTRAP_WALLPAPER=1` |
 
-Both A/B runs logged a successful incoming atomic KMS ioctl and a real
-`plasmalogin` Wayland session. The color change attributes the sampled
-black gap to incoming KWin painting in this VM, not to those frames being
-unavailable before KWin took over. A shorter gap could go unsampled.
+In an A/B, black replaced by magenta means the incoming KWin painted it. Black
+that stays cannot be blamed on the VT switch without more evidence.
 
-## Startup wallpaper prototype
+The marker is a guest diagnostic, not a login feature. **Do not install this VM
+build on the host.** It lacks the lock changes.
 
-Apply `patches/kwin-6.8.3-startup-wallpaper.patch` in addition to the marker
-patch, rebuild, and rerun with `KWIN_MARKER=0 KWIN_BOOTSTRAP_WALLPAPER=1`.
-The incoming compositor paints a centered aspect crop behind startup
-windows. PLM and its VT switch are unchanged. Astra's review found no
-blocker for a reversible startup test, but found that the initial lock guard
-did not retire the image when lock acquisition began. The prototype now
-retires the wallpaper and requests a full repaint on `aboutToLock`, or after
-ten seconds if no lock starts. The rebuilt prototype had zero fully black
-samples out of 250 on a fresh sign-in (`bootstrap-final-1795613790`).
-This run did not actively test locking.
+## What it cannot show
 
-The timeout is a prototype fallback, not a desktop-readiness signal. A
-daily-use build should retire on a covering, wallpaper-ready desktop frame
-presented on each output. The prototype also fits to the render viewport,
-so area screenshots during startup can show a different crop.
+- Only what the emulated display showed, not whether the VT switch cleared it or
+  the compositor submitted black.
+- Nothing about a physical display's signal blanking.
+- Nothing shorter than the sampling interval.
+- Journal times are guest time, frame times are host time. Do not subtract one
+  from the other. The first KMS ioctl line is not a presentation time.
+- Every run is a fresh boot, so it cannot reproduce state left by a logout.
+- `run.sh` cannot set `KWIN_LOGIN_TRACE` or install a patched plasmashell. It
+  does not reproduce the 2026-11-27 VM results in the log.
 
-Do not install this VM build on the host. The PC already uses a patched
-KWin for the separate lock handoff. A reversible physical test must retain
-that build's lock changes and use a separate prefix, with a rollback that
-restores the existing per-user service override without touching PLM.
-Only a fresh physical sign-in can confirm whether this PC's display blanks.
+Results: [docs/LOG.md](../docs/LOG.md).
