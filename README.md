@@ -1,5 +1,138 @@
 # Plasma login wallpaper handoff
 
+Sign in without a black frame. KWin draws the desktop wallpaper from its first
+frame, the startup splash shows the same picture, and KWin keeps the closed
+splash on screen until the desktop has presented a new frame.
+
+## Where it fits
+
+Four projects each own one handoff of the screen. The goal is that the
+screen never shows black between them.
+
+```mermaid
+flowchart LR
+    A["Desktop session"] -- "log out" --> B["Login screen<br/>(greeter)"]
+    B -- "sign in" --> C["Session start<br/>(splash → desktop)"]
+    C --> A
+    A -- "lock (Meta+L)" --> D["Lock screen"]
+    D -- "unlock" --> A
+
+    classDef lock fill:#dbeafe,stroke:#2563eb
+    classDef login fill:#dcfce7,stroke:#16a34a
+    classDef logout fill:#fef3c7,stroke:#d97706
+    class D lock
+    class C login
+    class B logout
+```
+
+| Handoff | Project |
+|---|---|
+| Desktop ⇄ lock screen (blue) | plasma-lock-handoff |
+| Sign-in → desktop (green) | **plasma-login-handoff** (this repo) |
+| Logout → login screen (amber) | plasma-logout-handoff |
+| Building and installing all patches, rollback | plasma-handoff-maintenance |
+
+## The pieces
+
+```mermaid
+flowchart LR
+    IMG["Desktop wallpaper picture<br/>(a copy for KWin, a copy in the splash theme)"]
+    subgraph kwin["KWin (patched)"]
+        BACK["Startup wallpaper<br/>drawn beneath all windows<br/>KWIN_LOGIN_VM_WALLPAPER"]
+        HOLD["Splash hold<br/>keeps the closed splash painted"]
+    end
+    SPLASH["KSplash<br/>theme org.local.wallpaperhandoff"]
+    subgraph shell["plasmashell (patched)"]
+        DESK["Desktop windows<br/>with wallpaper"]
+        WATCH["Paint watcher<br/>waits for the painted wallpaper"]
+    end
+
+    IMG --> BACK
+    IMG --> SPLASH
+    DESK --> WATCH
+    WATCH -- "D-Bus: stage 'desktop'" --> SPLASH
+    SPLASH -- "window closes" --> HOLD
+    DESK -- "next buffer commit" --> HOLD
+```
+
+- **KWin's first frame is the wallpaper**, centered and cropped to fill. KWin
+  drops this image after 10 seconds, or as soon as a lock starts.
+- **The splash is only the wallpaper**: no logo, spinner or animation.
+- **plasmashell says "desktop" late, and once.** It waits until every desktop
+  wallpaper has loaded and two more frames were swapped (5 s limit).
+- **The hold is a safety net.** It waits for each desktop window that exists
+  when the splash closes to commit a buffer (also released by a lock, or after
+  5 s). It does not look at what is in the buffer, and does nothing if no
+  desktop window exists yet.
+- If KWin cannot load the image (it accepts up to 4096×4096), there is no
+  startup wallpaper and no splash hold.
+
+**The cause fixed in plasmashell:** at logout the outputs disappear, and
+plasmashell sent "desktop" again with no splash running. D-Bus queued that call
+for up to 60 s, so a quick next sign-in received it and closed its splash before
+the new desktop was painted. Details:
+[physical/README.md](physical/README.md#still-dark-at-1839-a-stale-desktop-stage-from-the-previous-session).
+
+## Timeline
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant G as Login screen
+    participant K as KWin
+    participant Q as KSplash
+    participant S as plasmashell
+
+    G->>K: sign in, session starts KWin
+    K->>K: first frame: startup wallpaper
+    Note right of K: no journal line for this step
+    Q->>K: session starts KSplash, same picture
+    Note right of Q: journal: "Loading QUrl(...org.local.wallpaperhandoff...)"
+    S->>K: desktop window maps, still black, under the splash
+    S->>S: wallpaper loaded, then two frames swapped
+    Note right of S: journal: "Telling KSplash the desktop is ready: ... after N ms"
+    S->>Q: stage "desktop" (once per process)
+    Q->>K: last stage reached, splash closes
+    Note right of K: journal: "Startup: splash closed over N desktop window(s)"
+    K->>K: keep painting the closed splash
+    S->>K: next desktop frame
+    Note right of K: journal: "Startup: released the closed splash: ... after N ms"
+    K->>K: show the desktop
+```
+
+## Checking a live login
+
+```bash
+journalctl --user -b -o short-precise | grep -E 'plasma-handoff guard|Loading stage|Telling KSplash|Startup: (splash closed|released the closed splash)'
+```
+
+A good sign-in shows, in this order:
+
+1. `Telling KSplash the desktop is ready: desktop painted after N ms`
+2. `Startup: splash closed over N desktop window(s)`, with N at least 1
+3. `Startup: released the closed splash: desktop presented after N ms`
+
+Signs of trouble: the splash closes **before** plasmashell's line (something
+else sent "desktop"), it closes over `0 desktop window(s)`, or either program
+reports `timed out`. `Loading stage` lines come from KSplash itself and show
+which stages it received.
+
+**Status:** the "once per process" fix (commit `c961249`) is not yet confirmed
+on a physical sign-in. It also has to be running in the session that logs out,
+so the first valid test is a logout and sign-in from a session already on the
+fixed build.
+
+## More detail
+
+- [physical/README.md](physical/README.md): tests on this PC, traces, cause and fix
+- [vm/README.md](vm/README.md): disposable login test and early measurements
+- `physical/`: [startup wallpaper](physical/kwin-6.8.3-on-lock-handoff.patch),
+  [splash hold](physical/kwin-6.8.3-splash-hold.patch) and
+  [plasmashell](physical/plasma-workspace-6.8.3-ksplash-after-wallpaper.patch) patches
+- plasma-handoff-maintenance builds and installs these patches
+
+The sections below are the original project notes.
+
 ## Finished experience
 
 After successful sign-in, the login controls disappear and the wallpaper
@@ -73,3 +206,4 @@ without evidence that a small fix can remove it.
 Start with the simplest approach that looks smooth on the target machine.
 Do not alter the live login configuration during prototyping. This project
 does not change the lock or unlock path.
+
