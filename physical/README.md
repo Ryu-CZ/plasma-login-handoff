@@ -132,3 +132,15 @@ bash physical/trace-session.sh rollback  # removes only 96-login-trace.conf
 
 If graphical login fails, use **Ctrl+Alt+F3** and run
 `bash ~/sandbox/pi/plasma-login-handoff/physical/trace-session.sh rollback`.
+
+To make the hold the live test build (after the user approves), from the
+project root:
+
+```bash
+bash physical/hold-swap.sh apply ~/.cache/plasma-login-handoff/hold-stage
+```
+
+It backs up the three test-prefix binaries to `pre-hold/`, installs the
+hold build and checks linkage. It takes effect at the next login. To undo,
+run `bash physical/hold-swap.sh revert`, from a text console
+(**Ctrl+Alt+F3**) if needed.
