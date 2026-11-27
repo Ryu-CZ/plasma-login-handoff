@@ -227,3 +227,35 @@ the plasmashell patch the hold should release on the desktop's next commit
 (69–245 ms in the VM).
 The logged hold applies to maintenance's kwin sources in place of their
 `kwin-07.patch` and builds (`kwin_wayland` linked, ninja exit 0).
+
+### Still dark at 18:39: a stale `desktop` stage from the previous session
+
+On maintenance build d03c8925 (both patches) the 18:39 sign-in was still
+dark. KSplash exited at 30.948, about 0.7 s before plasmashell's (now
+delayed) `desktop` stage at 31.652, so some other sender supplied a sixth
+stage.
+
+Plasmashell also calls `checkAllDesktopsUiReady()` when a screen is removed
+(`shellcorona.cpp:1350`). At logout the outputs vanish, `all_of` over zero
+desktop views is true, and it sends `desktop`. No KSplash is running, so
+D-Bus activates `plasma_waitforname org.kde.KSplash`, which keeps the call
+queued for up to 60 s. If the next sign-in comes within that time, the new
+ksplashqml receives the stale `desktop` as soon as it registers: initial,
+kcminit, wm, startPlasma, ksmserver and the stale `desktop` make six, and it
+exits before the new desktop is painted.
+
+| sign-in | pending KSplash activation from the previous session | result |
+| --- | --- | --- |
+| 12:47 | 12:46:33 | dark frame (user) |
+| 13:34 | 13:34:39 | dark ~3 s (trace) |
+| 13:35 | none (fresh user manager) | smooth |
+| 16:45 | none (fresh user manager) | smooth |
+| 17:02, 17:32, 17:57, 18:39 | 17:01:54, 17:32:37, 17:57:01, 18:39:23.555 | black / dark |
+
+None of those waiters timed out; each was consumed by the next KSplash. The
+VM boots fresh for every login, so it never had a stale call.
+
+The patch now sends `desktop` only once per plasmashell process, after
+the paint watcher, and never on later screen changes. The session that logs
+out must already run it, so the first valid test is a logout/login made
+from a session that started on the fixed build.

@@ -1,5 +1,5 @@
 diff --git a/shell/shellcorona.cpp b/shell/shellcorona.cpp
-index cabd575..cc3dcec 100644
+index cabd575..66eebde 100644
 --- a/shell/shellcorona.cpp
 +++ b/shell/shellcorona.cpp
 @@ -67,7 +67,10 @@
@@ -122,7 +122,7 @@ index cabd575..cc3dcec 100644
  void ShellCorona::checkAllDesktopsUiReady()
  {
      const bool ready = std::ranges::all_of(std::as_const(m_desktopViewForScreen), [](const DesktopView *view) {
-@@ -1534,12 +1639,24 @@ void ShellCorona::checkAllDesktopsUiReady()
+@@ -1534,12 +1639,25 @@ void ShellCorona::checkAllDesktopsUiReady()
      createWaitingPanels();
  
      qCDebug(PLASMASHELL) << "Plasma Shell startup completed";
@@ -140,13 +140,14 @@ index cabd575..cc3dcec 100644
 +        ksplashProgressMessage.setArguments(QList<QVariant>() << QStringLiteral("desktop"));
 +        QDBusConnection::sessionBus().asyncCall(ksplashProgressMessage);
 +    };
-+    // KSplash closes on this stage. At startup, wait until every desktop has
-+    // presented its wallpaper, so the splash never uncovers a desktop that is
-+    // still clearing to black.
++    // KSplash closes on this stage. Wait until every desktop has presented
++    // its wallpaper, so the splash never uncovers a desktop that is still
++    // clearing to black. Send it only once: KSplash runs only at startup, and
++    // a later call (an output removed, as at logout) D-Bus-activates a waiter
++    // that delivers this stale stage to the next session's KSplash, closing
++    // it before that session's desktop is ready.
 +    static bool startupStageSent = false;
-+    if (startupStageSent) {
-+        tellKSplash();
-+    } else {
++    if (!startupStageSent) {
 +        startupStageSent = true;
 +        new DesktopPaintWatcher(m_desktopViewForScreen.values(), tellKSplash, this);
 +    }
