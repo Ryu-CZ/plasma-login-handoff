@@ -259,3 +259,22 @@ The patch now sends `desktop` only once per plasmashell process, after
 the paint watcher, and never on later screen changes. The session that logs
 out must already run it, so the first valid test is a logout/login made
 from a session that started on the fixed build.
+
+### Physical result (21:06, build 4bdcfd79)
+
+Maintenance build 4bdcfd79 carries the send-once plasmashell patch
+(c961249) and the logged splash hold. After a reboot the user signed in
+twice and reported "all smooth, no black/dim screens". ksplashqml debug
+logging was on for both sign-ins.
+
+| sign-in | KSplash stages | plasmashell | KWin hold |
+| --- | --- | --- | --- |
+| 21:06:36, after >60 s at the greeter | initial, kcminit, wm, startPlasma, ksmserver, desktop | "desktop painted after 187 ms" | closed over 1 desktop window, released "desktop presented" after 33 ms |
+| 21:07:08, quick re-login | same order, no stale stage | "desktop painted after 173 ms" | released after 41 ms |
+
+`desktop` was the sixth and last stage both times, so KSplash closed only
+after Plasma's desktop had painted its wallpaper. The quick re-login is the
+case that failed at 17:02–18:39, and it no longer receives a stale stage.
+The debug logging has been removed again. By default the journal keeps
+plasmashell's `Telling KSplash the desktop is ready` line and KWin's
+`Startup:` hold lines (both at info level).

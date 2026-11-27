@@ -148,9 +148,12 @@ an offscreen preview cannot establish that it is seamless.
 ## Preview the wallpaper-only splash
 
 The `org.local.wallpaperhandoff` package uses one centered, cropped local
-image and no logo, spinner, or animation. It does not delay the normal KSplash
-exit. Plasma 6.8.3 loaded the staged package by ID in an offscreen smoke test;
-a fresh sign-in and the physical display transition are not verified yet.
+image and no logo, spinner, or animation. The package itself does not delay
+KSplash's exit; the [plasmashell patch](physical/plasma-workspace-6.8.3-ksplash-after-wallpaper.patch)
+holds back the `desktop` stage until the wallpaper is painted. Fresh sign-ins
+on the physical display are verified with this package, the KWin patches and
+that plasmashell patch: on 2026-11-27 (build 4bdcfd79) the user reported "all
+smooth, no black/dim screens". See [physical/README.md](physical/README.md).
 
 From the project directory, run this in Bash on Wayland. Point `image` at the
 sharp desktop wallpaper. Use a JPEG near your display resolution to keep
