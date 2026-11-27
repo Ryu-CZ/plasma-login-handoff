@@ -222,7 +222,8 @@ the desktop maps or paints; the patch removes that ordering.
 
 `kwin-6.8.3-splash-hold.patch` now also logs `Startup: splash closed over N
 desktop window(s)` and `Startup: released the closed splash: <reason> after
-N ms` (KWIN_CORE, info), so a normal login shows whether it engaged. With
+N ms` (KWIN_CORE, info). `kwin_core` defaults to warnings, so they appear
+only with the logging rule `kwin_core.info=true`. With
 the plasmashell patch the hold should release on the desktop's next commit
 (69–245 ms in the VM).
 The logged hold applies to maintenance's kwin sources in place of their
@@ -275,6 +276,9 @@ logging was on for both sign-ins.
 `desktop` was the sixth and last stage both times, so KSplash closed only
 after Plasma's desktop had painted its wallpaper. The quick re-login is the
 case that failed at 17:02–18:39, and it no longer receives a stale stage.
-The debug logging has been removed again. By default the journal keeps
-plasmashell's `Telling KSplash the desktop is ready` line and KWin's
-`Startup:` hold lines (both at info level).
+Both sign-ins ran with `kwin_core.info=true` and ksplashqml debug rules in
+`~/.config/QtProject/qtlogging.ini`; that file has been removed again. By
+default only plasmashell's `Telling KSplash the desktop is ready` line is
+logged (`kde.plasmashell` defaults to Info). KWin's `Startup:` hold lines
+need `kwin_core.info=true`. A later rebuild could log them with qCWarning
+so they show by default.

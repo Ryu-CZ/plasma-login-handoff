@@ -106,6 +106,18 @@ sequenceDiagram
 journalctl --user -b -o short-precise | grep -E 'plasma-handoff guard|Loading stage|Telling KSplash|Startup: (splash closed|released the closed splash)'
 ```
 
+Only plasmashell's line is logged by default (`kde.plasmashell` logs at
+Info). KWin's `Startup:` lines are `kwin_core` info messages, and that
+category defaults to warnings. `Loading stage` lines are ksplashqml debug
+messages. To see both for one sign-in, put this in
+`~/.config/QtProject/qtlogging.ini`, then remove the file after the check:
+
+```ini
+[Rules]
+kwin_core.info=true
+org.kde.plasma.ksplashqml.debug=true
+```
+
 A good sign-in shows, in this order:
 
 1. `Telling KSplash the desktop is ready: desktop painted after N ms`
@@ -117,10 +129,11 @@ else sent "desktop"), it closes over `0 desktop window(s)`, or either program
 reports `timed out`. `Loading stage` lines come from KSplash itself and show
 which stages it received.
 
-**Status:** the "once per process" fix (commit `c961249`) is not yet confirmed
-on a physical sign-in. It also has to be running in the session that logs out,
-so the first valid test is a logout and sign-in from a session already on the
-fixed build.
+**Status:** the "once per process" fix (commit `c961249`) was confirmed on the
+physical display with build 4bdcfd79 at 21:06 and 21:07 on 2026-11-27 (see
+[physical/README.md](physical/README.md)). It has to be running in the
+session that logs out, because that session is the one that would send the
+stale stage.
 
 ## More detail
 
