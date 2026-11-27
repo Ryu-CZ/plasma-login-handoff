@@ -254,7 +254,7 @@ index 3a69f8d..7e8d3e3 100644
              pipeline->m_pending.needsModeset = !withoutModeset;
              pipeline->m_pending.needsModesetProperties = true;
 diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
-index a623bd9..3cfb183 100644
+index 024e3bd..928f802 100644
 --- a/src/scene/workspacescene.cpp
 +++ b/src/scene/workspacescene.cpp
 @@ -66,6 +66,8 @@
@@ -266,15 +266,15 @@ index a623bd9..3cfb183 100644
  #include "scene/backgroundeffectitem.h"
  #include "scene/decorationitem.h"
  #include "scene/dndiconitem.h"
-@@ -75,6 +77,7 @@
- #include "scene/surfaceitem.h"
+@@ -76,6 +78,7 @@
  #include "scene/windowitem.h"
+ #include "utils/common.h"
  #include "utils/envvar.h"
 +#include "utils/logintrace.h"
  #include "wayland/seat.h"
  #include "wayland/surface.h"
  #include "wayland_server.h"
-@@ -88,6 +91,7 @@
+@@ -90,6 +93,7 @@
  #include <QImageReader>
  #include <QTimer>
  #include <QtMath>
@@ -282,7 +282,7 @@ index a623bd9..3cfb183 100644
  
  namespace KWin
  {
-@@ -96,6 +100,11 @@ namespace KWin
+@@ -98,6 +102,11 @@ namespace KWin
  // Scene
  //****************************************
  
@@ -294,7 +294,7 @@ index a623bd9..3cfb183 100644
  WorkspaceScene::WorkspaceScene()
      : m_containerItem(std::make_unique<RootItem>(this))
      , m_overlayItem(std::make_unique<RootItem>(this))
-@@ -103,6 +112,8 @@ WorkspaceScene::WorkspaceScene()
+@@ -105,6 +114,8 @@ WorkspaceScene::WorkspaceScene()
  {
      const auto startupPath = qEnvironmentVariable("KWIN_LOGIN_VM_WALLPAPER");
      if (!startupPath.isEmpty() && ScreenLocker::KSldApp::self()->lockState() == ScreenLocker::KSldApp::Unlocked) {
@@ -303,7 +303,7 @@ index a623bd9..3cfb183 100644
          QImageReader reader(startupPath);
          const QSize size = reader.size();
          if (size.isValid() && size.width() <= 4096 && size.height() <= 4096) {
-@@ -110,14 +121,21 @@ WorkspaceScene::WorkspaceScene()
+@@ -112,14 +123,21 @@ WorkspaceScene::WorkspaceScene()
              if (!image.isNull()) {
                  m_startupWallpaper = std::make_unique<ImageItem>();
                  m_startupWallpaper->setImage(image);
@@ -328,7 +328,7 @@ index a623bd9..3cfb183 100644
                  // Plasma can map its desktop with a black first frame and only
                  // paint the wallpaper after KSplash has gone. Keep the closed
                  // splash on screen until the desktop has presented again.
-@@ -130,6 +148,12 @@ WorkspaceScene::WorkspaceScene()
+@@ -132,6 +150,12 @@ WorkspaceScene::WorkspaceScene()
                  });
              }
          }
@@ -341,7 +341,7 @@ index a623bd9..3cfb183 100644
      }
      setGeometry(workspace()->geometry());
      connect(workspace(), &Workspace::geometryChanged, this, [this]() {
-@@ -848,10 +872,184 @@ void WorkspaceScene::paint(const RenderTarget &renderTarget, const QPoint &devic
+@@ -850,10 +874,184 @@ void WorkspaceScene::paint(const RenderTarget &renderTarget, const QPoint &devic
          return;
      }
  
@@ -526,74 +526,6 @@ index a623bd9..3cfb183 100644
  // the function that'll be eventually called by paintScreen() above
  bool WorkspaceScene::finalPaintScreen(const RenderTarget &renderTarget, const RenderViewport &viewport, int mask, const Region &deviceRegion, LogicalOutput *screen)
  {
-@@ -874,38 +1072,42 @@ public:
-         , m_pending(desktops.begin(), desktops.end())
-         , m_repaint(std::move(repaint))
-     {
-+        m_elapsed.start();
-         m_splash->ref();
-         for (SurfaceInterface *surface : desktops) {
-             connect(surface, &SurfaceInterface::committed, this, [this, surface] {
-                 if (surface->buffer()) {
--                    settle(surface);
-+                    settle(surface, "desktop presented");
-                 }
-             });
-             connect(surface, &QObject::destroyed, this, [this, surface] {
--                settle(surface);
-+                settle(surface, "desktop gone");
-             });
-         }
-         connect(ScreenLocker::KSldApp::self(), &ScreenLocker::KSldApp::aboutToLock, this, [this] {
--            release();
-+            release("lock");
-         });
-         QTimer::singleShot(5000, this, [this] {
--            release();
-+            release("5 s timeout");
-         });
-     }
- 
- private:
--    void settle(SurfaceInterface *surface)
-+    void settle(SurfaceInterface *surface, const char *reason)
-     {
-         if (m_pending.remove(surface) && m_pending.isEmpty()) {
--            release();
-+            release(reason);
-         }
-     }
- 
--    void release()
-+    void release(const char *reason)
-     {
-         if (!m_splash) {
-             return;
-         }
-+        if (loginTraceActive()) {
-+            qWarning("login-trace: closed splash released (%s) after %lld ms", reason, static_cast<long long>(m_elapsed.elapsed()));
-+        }
-         std::exchange(m_splash, nullptr)->unref();
-         m_repaint();
-         deleteLater();
-@@ -914,6 +1116,7 @@ private:
-     Window *m_splash;
-     QSet<SurfaceInterface *> m_pending;
-     std::function<void()> m_repaint;
-+    QElapsedTimer m_elapsed;
- };
- }
- 
-@@ -925,6 +1128,9 @@ void WorkspaceScene::holdClosedSplash(Window *splash)
-             desktops.append(window->surface());
-         }
-     }
-+    if (loginTraceActive()) {
-+        qWarning("login-trace: splash closed, holding it for %lld desktop(s)", static_cast<long long>(desktops.size()));
-+    }
-     if (!desktops.isEmpty()) {
-         new ClosedSplashHold(splash, desktops, [this] {
-             addRepaintFull();
 diff --git a/src/scene/workspacescene.h b/src/scene/workspacescene.h
 index d5b6451..909f8b9 100644
 --- a/src/scene/workspacescene.h

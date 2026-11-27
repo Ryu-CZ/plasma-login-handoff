@@ -1,16 +1,27 @@
 diff --git a/src/scene/workspacescene.cpp b/src/scene/workspacescene.cpp
-index d537b3e..a623bd9 100644
+index d537b3e..024e3bd 100644
 --- a/src/scene/workspacescene.cpp
 +++ b/src/scene/workspacescene.cpp
-@@ -76,6 +76,7 @@
+@@ -74,8 +74,10 @@
+ #include "scene/rootitem.h"
+ #include "scene/surfaceitem.h"
  #include "scene/windowitem.h"
++#include "utils/common.h"
  #include "utils/envvar.h"
  #include "wayland/seat.h"
 +#include "wayland/surface.h"
  #include "wayland_server.h"
  #include "window.h"
  #include "workspace.h"
-@@ -117,6 +118,16 @@ WorkspaceScene::WorkspaceScene()
+@@ -84,6 +86,7 @@
+ #include <KLocalizedString>
+ #include <KScreenLocker/KsldApp>
+ #include <QAction>
++#include <QElapsedTimer>
+ #include <QImageReader>
+ #include <QTimer>
+ #include <QtMath>
+@@ -117,6 +120,16 @@ WorkspaceScene::WorkspaceScene()
                  };
                  connect(ScreenLocker::KSldApp::self(), &ScreenLocker::KSldApp::aboutToLock, this, retire);
                  QTimer::singleShot(10000, this, retire);
@@ -27,7 +38,7 @@ index d537b3e..a623bd9 100644
              }
          }
      }
-@@ -851,6 +862,76 @@ bool WorkspaceScene::finalPaintScreen(const RenderTarget &renderTarget, const Re
+@@ -851,6 +864,80 @@ bool WorkspaceScene::finalPaintScreen(const RenderTarget &renderTarget, const Re
      }
  }
  
@@ -43,38 +54,40 @@ index d537b3e..a623bd9 100644
 +        , m_pending(desktops.begin(), desktops.end())
 +        , m_repaint(std::move(repaint))
 +    {
++        m_elapsed.start();
 +        m_splash->ref();
 +        for (SurfaceInterface *surface : desktops) {
 +            connect(surface, &SurfaceInterface::committed, this, [this, surface] {
 +                if (surface->buffer()) {
-+                    settle(surface);
++                    settle(surface, "desktop presented");
 +                }
 +            });
 +            connect(surface, &QObject::destroyed, this, [this, surface] {
-+                settle(surface);
++                settle(surface, "desktop gone");
 +            });
 +        }
 +        connect(ScreenLocker::KSldApp::self(), &ScreenLocker::KSldApp::aboutToLock, this, [this] {
-+            release();
++            release("lock");
 +        });
 +        QTimer::singleShot(5000, this, [this] {
-+            release();
++            release("timed out");
 +        });
 +    }
 +
 +private:
-+    void settle(SurfaceInterface *surface)
++    void settle(SurfaceInterface *surface, const char *reason)
 +    {
 +        if (m_pending.remove(surface) && m_pending.isEmpty()) {
-+            release();
++            release(reason);
 +        }
 +    }
 +
-+    void release()
++    void release(const char *reason)
 +    {
 +        if (!m_splash) {
 +            return;
 +        }
++        qCInfo(KWIN_CORE) << "Startup: released the closed splash:" << reason << "after" << m_elapsed.elapsed() << "ms";
 +        std::exchange(m_splash, nullptr)->unref();
 +        m_repaint();
 +        deleteLater();
@@ -83,6 +96,7 @@ index d537b3e..a623bd9 100644
 +    Window *m_splash;
 +    QSet<SurfaceInterface *> m_pending;
 +    std::function<void()> m_repaint;
++    QElapsedTimer m_elapsed;
 +};
 +}
 +
@@ -94,6 +108,7 @@ index d537b3e..a623bd9 100644
 +            desktops.append(window->surface());
 +        }
 +    }
++    qCInfo(KWIN_CORE) << "Startup: splash closed over" << desktops.size() << "desktop window(s)";
 +    if (!desktops.isEmpty()) {
 +        new ClosedSplashHold(splash, desktops, [this] {
 +            addRepaintFull();

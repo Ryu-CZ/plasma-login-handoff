@@ -45,7 +45,7 @@ case ${1:-} in
         ;;
     log)
         # The trace of this boot, with the login manager's VT switch for timing.
-        journalctl -b -o short-precise --no-pager --grep='login-trace:|Jumping to VT|Greeter stopping|Message received from greeter: Login|There are no outputs'
+        journalctl -b -o short-precise --no-pager --grep='login-trace:|Startup: |Telling KSplash|Jumping to VT|Greeter stopping|Message received from greeter: Login|There are no outputs'
         ;;
     *) echo "Usage: bash physical/trace-session.sh stage BUILD | enable | rollback | log" >&2; exit 2 ;;
 esac

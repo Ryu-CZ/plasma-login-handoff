@@ -57,7 +57,7 @@ case ${1:-} in
         systemctl --user show plasma-kwin_wayland.service -p DropInPaths
         ;;
     log)
-        journalctl -b -o short-precise --no-pager --grep='login-trace:|Jumping to VT|Greeter stopping|Message received from greeter: Login|plasma-handoff guard'
+        journalctl -b -o short-precise --no-pager --grep='login-trace:|Startup: |Telling KSplash|Jumping to VT|Greeter stopping|Message received from greeter: Login|plasma-handoff guard'
         ;;
     *) echo "Usage: bash physical/trace-maint.sh stage TRACE_BUILD | enable | rollback | log" >&2; exit 2 ;;
 esac

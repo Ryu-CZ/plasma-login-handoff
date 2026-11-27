@@ -176,3 +176,54 @@ bash physical/trace-maint.sh enable     # only on the user's word
 bash physical/trace-maint.sh log        # after one sign-in
 bash physical/trace-maint.sh rollback
 ```
+
+### Cause (traced live sign-in at 17:57)
+
+The traced sign-in on the exact live stack (log:
+`~/.cache/plasma-login-handoff/live-trace-20261127T175818/`) showed this:
+
+- 12.175: startup wallpaper loaded. Modeset fine; frames show the wallpaper.
+- 12.766: KSplash exits ("splash closed, holding it for 0 desktop(s)").
+  plasmashell has no desktop window yet, so the hold has nothing to wait for.
+- 12.846–12.894: plasmashell maps its desktop with four all-black buffers
+  (luma 0/0/0). The output is dark (mean 3).
+- 13.333: the desktop buffer has the wallpaper. Dark for about 0.49 s.
+
+KSplash exits after six stages; the last is `desktop`, which
+`ShellCorona::checkAllDesktopsUiReady()` sends once the containment is UI
+ready. That is right after `view->show()`, before the DesktopView has
+rendered anything. DesktopView clears to black, and the image wallpaper
+loads asynchronously. The KWin hold only helps when a desktop window already
+exists when KSplash closes, and it accepts any buffer, black or not.
+
+### Fix: plasmashell sends `desktop` after the wallpaper is on screen
+
+`plasma-workspace-6.8.3-ksplash-after-wallpaper.patch` (on maintenance's
+patched plasma-workspace; proposed to plasma-lock-handoff, which owns the
+plasmashell patches) delays only the first startup `desktop` stage. It waits
+until each DesktopView's wallpaper has `loading == false` and, where it
+exists, the lock patches' `lockWallpaperReady == true`, then for two swapped
+frames, with a 5 s limit. It logs `Telling KSplash the desktop is ready:
+<reason> after N ms`.
+
+VM (trace KWin of maintenance build 382521f8, its share/ QML, normal test
+image, load < 4), Plasma's `desktop` stage relative to the desktop's first
+wallpaper buffer:
+
+| plasmashell | runs | `desktop` stage vs wallpaper frame |
+| --- | --- | --- |
+| maintenance 382521f8 | 3 | 21, 21, 20 ms **before** |
+| + this patch | 3 | 10, 18, 18 ms **after**; log "desktop painted after 357/432/379 ms" |
+
+In all six runs the desktop's first buffer was black (≈0.8 s in the VM),
+and no sampled frame was dark: in the VM the splash still covered it, as in
+most physical logins. The physical failure needs KSplash to finish before
+the desktop maps or paints; the patch removes that ordering.
+
+`kwin-6.8.3-splash-hold.patch` now also logs `Startup: splash closed over N
+desktop window(s)` and `Startup: released the closed splash: <reason> after
+N ms` (KWIN_CORE, info), so a normal login shows whether it engaged. With
+the plasmashell patch the hold should release on the desktop's next commit
+(69–245 ms in the VM).
+The logged hold applies to maintenance's kwin sources in place of their
+`kwin-07.patch` and builds (`kwin_wayland` linked, ninja exit 0).
