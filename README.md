@@ -158,14 +158,14 @@ Signs of trouble:
 | Part | Installed by | Undo (next login) |
 |---|---|---|
 | KWin and plasmashell patches | plasma-handoff-maintenance builds; see its `INSTALL.md` | Stock for everything, lock patches included: `mkdir -p ~/.config/plasma-handoff && touch ~/.config/plasma-handoff/disabled`. Remove the file to go back |
-| Splash theme `org.local.wallpaperhandoff` | `physical/test-session.sh enable` on 2026-11-25. Maintenance does not install it | `bash physical/test-session.sh rollback`; [read this first](physical/README.md#old-test-scripts) |
+| Splash theme `org.local.wallpaperhandoff` | `physical/test-session.sh enable` on 2026-11-25. Maintenance does not install it | Select another theme: `kwriteconfig6 --file ksplashrc --group KSplash --key Theme org.kde.breeze.desktop`. [Details](physical/README.md#old-test-scripts) |
 
 - Broken graphical login: **Ctrl+Alt+F3**, sign in, create the `disabled` file,
   log in again.
 - The theme runs in stock `ksplashqml`, so disabling the patches leaves it
   selected.
-- `test-session.sh enable` no longer works on this PC, and no script here
-  installs the theme on a fresh setup.
+- `test-session.sh` is development only: `enable` and `rollback` refuse on
+  this PC. No script here installs the theme on a fresh setup.
 
 ## Known limits
 

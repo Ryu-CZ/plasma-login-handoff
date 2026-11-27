@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
+# Development only. This staged and enabled the first physical test on
+# 2026-11-25, before plasma-handoff-maintenance took over the live install.
+# `enable` needs the old lock-handoff drop-in 90-lock-wallpaper.conf, and
+# `rollback` refuses because it would delete the live splash theme.
 set -euo pipefail
 umask 077
+
+die() { echo "test-session.sh: $*" >&2; exit 1; }
 
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 data=${XDG_DATA_HOME:-$HOME/.local/share}
@@ -35,7 +41,8 @@ case ${1:-} in
     enable)
         test -x "$prefix/bin/kwin_wayland"
         test -r "$prefix/wallpaper.jpg"
-        test -f "$unit/90-lock-wallpaper.conf"
+        [[ -f $unit/90-lock-wallpaper.conf ]] ||
+            die "enable needs $unit/90-lock-wallpaper.conf from the old lock-handoff install; maintenance replaced it. Development only."
         test ! -e "$dropin"
         test ! -e "$theme_dir"
         test ! -e "$prefix/restore"
@@ -56,6 +63,11 @@ case ${1:-} in
         systemctl --user show plasma-kwin_wayland.service -p DropInPaths -p ExecStart
         ;;
     rollback)
+        # The theme this would delete is the live splash. To stop using it
+        # without deleting anything, select another theme:
+        #   kwriteconfig6 --file ksplashrc --group KSplash --key Theme org.kde.breeze.desktop
+        # Undo: set the key back to org.local.wallpaperhandoff.
+        die "rollback is disabled: it would delete the live splash theme $theme and restore a ksplashrc from 2026-11-19. See physical/README.md, 'Old test scripts'."
         test -f "$prefix/restore/paths"
         mapfile -t paths <"$prefix/restore/paths"
         if [[ -f $prefix/restore/ksplashrc ]]; then

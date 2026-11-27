@@ -98,22 +98,23 @@ maintenance replaced.
 
 | Script | Did | On this PC on 2026-11-27 |
 |---|---|---|
-| `test-session.sh stage BUILD JPEG \| enable \| rollback` | Staged the test KWin; added `95-login-wallpaper-test.conf`, installed and selected the splash theme | `stage` and `enable` refuse. **`rollback` still acts**, see below |
+| `test-session.sh stage BUILD JPEG \| enable \| rollback` | Staged the test KWin; added `95-login-wallpaper-test.conf`, installed and selected the splash theme | All three refuse. Development only |
 | `hold-swap.sh apply BUILD \| revert` | Swapped the splash-hold build into the test prefix, backup in `pre-hold/` | `apply` refuses (backup exists). `revert` changes only the unused prefix |
 | `trace-session.sh stage \| enable \| rollback \| log` | Traced the test KWin with `96-login-trace.conf` | `stage` and `enable` refuse. `log` reads this boot's trace lines |
 
-`test-session.sh rollback` is **the undo for the installed splash theme**. It:
+`test-session.sh rollback` refuses. It would delete the live splash theme
+and restore a `ksplashrc` saved on 2026-11-19. `enable` exits with a message:
+it needs `90-lock-wallpaper.conf`, which maintenance replaced.
 
-- deletes the theme
-- restores the saved copy of the whole `ksplashrc`
-- removes `restore/` in the test prefix and reloads systemd
-
-Maintenance's step-3 rollback restores a drop-in that uses this prefix and theme.
-Ask before running this rollback or removing the prefixes.
+To stop using the splash theme, select another one. Nothing is deleted:
 
 ```bash
-bash physical/test-session.sh rollback   # then log out and in
+kwriteconfig6 --file ksplashrc --group KSplash --key Theme org.kde.breeze.desktop
+# undo:
+kwriteconfig6 --file ksplashrc --group KSplash --key Theme org.local.wallpaperhandoff
 ```
 
-The same command works from a text console (**Ctrl+Alt+F3**):
-`bash ~/sandbox/pi/plasma-login-handoff/physical/test-session.sh rollback`.
+It takes effect at the next login. System Settings › Splash Screen does the same.
+
+Maintenance's step-3 rollback restores a drop-in that uses the test prefix and
+this theme. Ask before removing the prefixes or the theme.
