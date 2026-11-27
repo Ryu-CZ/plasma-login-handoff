@@ -117,8 +117,12 @@ closed at 16:45:18.84 while the desktop buffer was still black. The hold
 kept the splash painted and released it 22 ms later, when Plasma
 committed its wallpaper frame. No sampled frame was dark from KWin's
 first frame to the desktop with its panel, and the user reported no black
-or dimming. The trace was then rolled back. The live test build does not
-include the hold yet.
+or dimming. The trace was then rolled back.
+
+At 17:02, still without the hold, the user saw a black screen at sign-in
+(not measured). At 17:05 on 2026-11-27 the hold build was swapped into the
+live test prefix with `hold-swap.sh apply` (hashes and linkage verified,
+drop-ins unchanged). It takes effect at the next login.
 
 To trace one physical sign-in (on top of the enabled test, which is required):
 
