@@ -1,5 +1,7 @@
 # Plasma login wallpaper handoff
 
+> **Moved.** The patches from this repo now live in [plasma-handoff](https://github.com/Ryu-CZ/plasma-handoff), the product repo. This repo keeps the research history and dated results.
+
 Sign in without a black frame, with patches for Plasma 6.8.3 on Wayland. KWin
 draws the desktop wallpaper from its first frame. The startup splash shows the
 same picture. KWin keeps the closed splash up until the desktop presents a new
